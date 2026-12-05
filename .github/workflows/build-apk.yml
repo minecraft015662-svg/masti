@@ -19,11 +19,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Android SDK setup
-        uses: android-actions/setup-android@v3
-
-      - name: Android platform 35 install
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Android SDK licenses accept karo (runner me SDK pehle se installed hai)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
       - name: Gradle 8.9 setup (project me gradlew nahi hai)
         uses: gradle/actions/setup-gradle@v4
