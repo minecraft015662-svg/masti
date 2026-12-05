@@ -1,0 +1,71 @@
+name: Build Nova Music APK
+
+on:
+  workflow_dispatch:      # Actions tab me "Run workflow" button se chalao
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Code download karo
+        uses: actions/checkout@v4
+
+      - name: Java 17 setup
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android SDK setup
+        uses: android-actions/setup-android@v3
+
+      - name: Android platform 35 install
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Gradle 8.9 setup (project me gradlew nahi hai)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Project folder dhundo (jahan settings.gradle.kts hai)
+        run: |
+          SETTINGS=$(find . -name settings.gradle.kts -not -path "*/node_modules/*" | head -1)
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::settings.gradle.kts nahi mila. LegacyMusic folder ke andar ki files repo me upload karo."
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - name: Config.kt me secrets daalo
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::SUPABASE_URL ya SUPABASE_ANON_KEY secret missing hai."
+            exit 1
+          fi
+          CONFIG=$(find "$PROJECT_DIR" -name Config.kt | head -1)
+          cat > "$CONFIG" <<KOTLIN
+          package com.legacy.music
+
+          object Config {
+              const val SUPABASE_URL = "$SUPABASE_URL"
+              const val SUPABASE_ANON_KEY = "$SUPABASE_ANON_KEY"
+          }
+          KOTLIN
+          # heredoc ki indentation hatao
+          sed -i 's/^          //' "$CONFIG"
+
+      - name: APK build
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: APK upload (Artifacts me milegi)
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-music-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
