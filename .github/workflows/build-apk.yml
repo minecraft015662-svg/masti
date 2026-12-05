@@ -38,17 +38,15 @@ jobs:
           fi
           echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
 
-      - name: Config.kt me secrets daalo
+      - name: Config.kt taiyaar karo (secrets ya Config.kt me likhi values)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "::error::SUPABASE_URL ya SUPABASE_ANON_KEY secret missing hai."
-            exit 1
-          fi
           CONFIG=$(find "$PROJECT_DIR" -name Config.kt | head -1)
-          cat > "$CONFIG" <<KOTLIN
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
+            echo "Secrets mil gaye, Config.kt me daal raha hu."
+            cat > "$CONFIG" <<KOTLIN
           package com.legacy.music
 
           object Config {
@@ -56,8 +54,13 @@ jobs:
               const val SUPABASE_ANON_KEY = "$SUPABASE_ANON_KEY"
           }
           KOTLIN
-          # heredoc ki indentation hatao
-          sed -i 's/^          //' "$CONFIG"
+          else
+            echo "Secrets nahi mile, Config.kt me jo values likhi hain wahi use hongi."
+            if grep -q "YOUR-PROJECT\|YOUR_SUPABASE_ANON_KEY" "$CONFIG"; then
+              echo "::error::Config.kt me abhi bhi placeholder (YOUR-PROJECT) hai. Ya to secrets SUPABASE_URL aur SUPABASE_ANON_KEY daalo, ya Config.kt me asli values likho."
+              exit 1
+            fi
+          fi
 
       - name: APK build
         working-directory: ${{ env.PROJECT_DIR }}
