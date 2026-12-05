@@ -1,0 +1,77 @@
+package com.legacy.music
+
+import java.time.Instant
+import java.time.OffsetDateTime
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Profile(
+    val id: String,
+    @SerialName("discord_name") val discordName: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val role: String = "user",
+    @SerialName("premium_until") val premiumUntil: String? = null,
+    val banned: Boolean = false,
+) {
+    val isOwner get() = role == "owner"
+    fun premiumInstant(): Instant? =
+        premiumUntil?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+    val isPremium get() = isOwner || (premiumInstant()?.isAfter(Instant.now()) == true)
+}
+
+@Serializable
+data class Track(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val image: String = "",
+    val audioUrl: String = "",
+    val downloadUrl: String = "",
+    val downloadAllowed: Boolean = false,
+    // Sirf downloaded songs ke liye (device ke andar ki files)
+    val localAudio: String? = null,
+    val localImage: String? = null,
+)
+
+@Serializable
+data class Playlist(
+    val id: String,
+    @SerialName("owner_id") val ownerId: String,
+    @SerialName("owner_name") val ownerName: String = "",
+    val name: String,
+    @SerialName("is_public") val isPublic: Boolean = false,
+)
+
+@Serializable
+data class NewPlaylist(
+    @SerialName("owner_id") val ownerId: String,
+    @SerialName("owner_name") val ownerName: String,
+    val name: String,
+    @SerialName("is_public") val isPublic: Boolean,
+)
+
+@Serializable
+data class PlaylistTrack(
+    @SerialName("playlist_id") val playlistId: String,
+    @SerialName("track_id") val trackId: String,
+    val title: String,
+    val artist: String,
+    val image: String = "",
+    @SerialName("audio_url") val audioUrl: String = "",
+    @SerialName("download_url") val downloadUrl: String = "",
+    @SerialName("download_allowed") val downloadAllowed: Boolean = false,
+) {
+    fun toTrack() = Track(trackId, title, artist, image, audioUrl, downloadUrl, downloadAllowed)
+}
+
+@Serializable
+data class AppConfig(
+    val id: Int = 1,
+    val maintenance: Boolean = false,
+    val announcement: String = "",
+    @SerialName("downloads_enabled") val downloadsEnabled: Boolean = true,
+    @SerialName("free_playlist_limit") val freePlaylistLimit: Int = 1,
+)
+
+data class Now(val title: String, val artist: String, val image: String, val isPlaying: Boolean)

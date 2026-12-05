@@ -1,0 +1,260 @@
+package com.legacy.music
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.providers.Discord
+import io.github.jan.supabase.auth.status.SessionStatus
+import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+enum class AuthState { Loading, LoggedOut, In }
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val ctx = app
+    private val prefs = app.getSharedPreferences("legacy", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+    val downloads = DownloadStore(app)
+
+    val authState = MutableStateFlow(AuthState.Loading)
+    val profile = MutableStateFlow<Profile?>(null)
+    val config = MutableStateFlow(AppConfig())
+    val home = MutableStateFlow<List<Track>>(emptyList())
+    val results = MutableStateFlow<List<Track>>(emptyList())
+    val myPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
+    val publicPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
+    val users = MutableStateFlow<List<Profile>>(emptyList())
+    val downloading = MutableStateFlow<Set<String>>(emptySet())
+    val nowPlaying = MutableStateFlow<Now?>(null)
+    val message = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    private var controller: MediaController? = null
+
+    val isPremium get() = profile.value?.isPremium == true
+    private fun toast(s: String) { message.tryEmit(s) }
+
+    init {
+        connectPlayer()
+        // Offline start: purani profile cache se (premium_until check offline bhi chalta hai)
+        prefs.getString("profile", null)?.let {
+            profile.value = runCatching { json.decodeFromString<Profile>(it) }.getOrNull()
+        }
+        viewModelScope.launch {
+            Supa.client.auth.sessionStatus.collect { s ->
+                when (s) {
+                    is SessionStatus.Authenticated -> { authState.value = AuthState.In; refreshAll() }
+                    is SessionStatus.NotAuthenticated -> {
+                        profile.value = null
+                        prefs.edit().remove("profile").apply()
+                        authState.value = AuthState.LoggedOut
+                    }
+                    else -> if (profile.value != null) authState.value = AuthState.In
+                }
+            }
+        }
+    }
+
+    // ---------- Auth ----------
+    fun loginDiscord() = viewModelScope.launch {
+        runCatching { Supa.client.auth.signInWith(Discord) }
+            .onFailure { toast("Login fail: ${it.message}") }
+    }
+
+    fun logout() = viewModelScope.launch {
+        runCatching { Supa.client.auth.signOut() }
+        downloads.clearAll()
+        controller?.stop()
+        authState.value = AuthState.LoggedOut
+    }
+
+    fun refreshAll() = viewModelScope.launch {
+        loadProfile(); loadConfig(); loadHome(); loadPlaylists(); loadPublic()
+    }
+
+    private suspend fun loadProfile() {
+        val uid = Supa.client.auth.currentUserOrNull()?.id ?: return
+        runCatching {
+            Supa.client.from("profiles").select { filter { eq("id", uid) } }.decodeSingle<Profile>()
+        }.onSuccess {
+            profile.value = it
+            prefs.edit().putString("profile", json.encodeToString(it)).apply()
+            if (it.banned) { toast("Account banned"); logout() }
+        }
+    }
+
+    private suspend fun loadConfig() {
+        runCatching {
+            Supa.client.from("app_config").select { filter { eq("id", 1) } }.decodeSingle<AppConfig>()
+        }.onSuccess { config.value = it }
+    }
+
+    // ---------- Music ----------
+    suspend fun loadHome() {
+        runCatching { JamendoApi.popular() }.onSuccess { home.value = it }
+            .onFailure { toast("Internet check karo") }
+    }
+
+    fun search(q: String) = viewModelScope.launch {
+        if (q.isBlank()) return@launch
+        runCatching { JamendoApi.search(q) }.onSuccess { results.value = it }
+            .onFailure { toast("Search fail: ${it.message}") }
+    }
+
+    // ---------- Player ----------
+    private fun connectPlayer() = viewModelScope.launch {
+        val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
+        val c = MediaController.Builder(ctx, token).buildAsync().await()
+        controller = c
+        c.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) = sync(player)
+        })
+    }
+
+    private fun sync(p: Player) {
+        val m = p.currentMediaItem?.mediaMetadata
+        nowPlaying.value = m?.let {
+            Now(it.title?.toString() ?: "", it.artist?.toString() ?: "", it.artworkUri?.toString() ?: "", p.isPlaying)
+        }
+    }
+
+    private fun resolve(t: Track) = downloads.items.value.find { it.id == t.id } ?: t
+
+    private fun Track.toItem(): MediaItem {
+        val img = localImage ?: image
+        return MediaItem.Builder()
+            .setMediaId(id)
+            .setUri(localAudio ?: audioUrl)
+            .setMediaMetadata(
+                MediaMetadata.Builder().setTitle(title).setArtist(artist)
+                    .setArtworkUri(img.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }).build()
+            ).build()
+    }
+
+    fun play(list: List<Track>, index: Int) {
+        val c = controller ?: return toast("Player ready nahi hai")
+        c.setMediaItems(list.map { resolve(it).toItem() }, index, 0L)
+        c.prepare(); c.play()
+    }
+
+    fun togglePlay() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
+    fun next() { controller?.seekToNext() }
+    fun prev() { controller?.seekToPrevious() }
+
+    // ---------- Downloads (Premium only) ----------
+    fun download(t: Track) = viewModelScope.launch {
+        if (!isPremium) return@launch toast("Download sirf Premium users ke liye hai")
+        if (!config.value.downloadsEnabled) return@launch toast("Downloads abhi band hain")
+        if (!t.downloadAllowed) return@launch toast("Is song ka download allowed nahi hai")
+        downloading.update { it + t.id }
+        runCatching { downloads.download(t) }
+            .onSuccess { toast("Downloaded: ${t.title}") }
+            .onFailure { toast("Download fail: ${it.message}") }
+        downloading.update { it - t.id }
+    }
+
+    fun removeDownload(t: Track) = downloads.delete(t)
+
+    // ---------- Playlists ----------
+    suspend fun loadPlaylists() {
+        val uid = profile.value?.id ?: return
+        runCatching {
+            Supa.client.from("playlists").select { filter { eq("owner_id", uid) } }.decodeList<Playlist>()
+        }.onSuccess { myPlaylists.value = it }
+    }
+
+    suspend fun loadPublic() {
+        runCatching {
+            Supa.client.from("playlists").select { filter { eq("is_public", true) }; limit(20) }.decodeList<Playlist>()
+        }.onSuccess { publicPlaylists.value = it }
+    }
+
+    fun createPlaylist(name: String, wantPublic: Boolean) = viewModelScope.launch {
+        val p = profile.value ?: return@launch
+        runCatching {
+            Supa.client.from("playlists").insert(NewPlaylist(p.id, p.discordName ?: "", name, wantPublic && p.isPremium))
+        }.onSuccess { loadPlaylists(); loadPublic() }
+            .onFailure { toast(it.message?.take(120) ?: "Playlist nahi bani") }
+    }
+
+    fun setPublic(pl: Playlist, v: Boolean) = viewModelScope.launch {
+        if (!isPremium) return@launch toast("Public playlist sirf Premium ke liye")
+        runCatching { Supa.client.from("playlists").update({ set("is_public", v) }) { filter { eq("id", pl.id) } } }
+            .onSuccess { loadPlaylists(); loadPublic() }
+            .onFailure { toast(it.message?.take(120) ?: "Error") }
+    }
+
+    fun deletePlaylist(pl: Playlist) = viewModelScope.launch {
+        runCatching { Supa.client.from("playlists").delete { filter { eq("id", pl.id) } } }
+            .onSuccess { loadPlaylists(); loadPublic() }
+    }
+
+    fun addToPlaylist(pl: Playlist, t: Track) = viewModelScope.launch {
+        runCatching {
+            Supa.client.from("playlist_tracks").insert(
+                PlaylistTrack(pl.id, t.id, t.title, t.artist, t.image, t.audioUrl, t.downloadUrl, t.downloadAllowed)
+            )
+        }.onSuccess { toast("Added to ${pl.name}") }
+            .onFailure { toast("Already is playlist me hai ya error aaya") }
+    }
+
+    suspend fun playlistTracks(id: String): List<Track> = runCatching {
+        Supa.client.from("playlist_tracks").select { filter { eq("playlist_id", id) } }
+            .decodeList<PlaylistTrack>().map { it.toTrack() }
+    }.getOrDefault(emptyList())
+
+    fun removeFromPlaylist(plId: String, trackId: String) = viewModelScope.launch {
+        runCatching {
+            Supa.client.from("playlist_tracks").delete {
+                filter { eq("playlist_id", plId); eq("track_id", trackId) }
+            }
+        }
+    }
+
+    // ---------- Owner panel ----------
+    fun loadUsers() = viewModelScope.launch {
+        runCatching { Supa.client.from("profiles").select { limit(500) }.decodeList<Profile>() }
+            .onSuccess { users.value = it }
+            .onFailure { toast("Users load fail: ${it.message?.take(100)}") }
+    }
+
+    /** days = null -> premium hata do */
+    fun grantPremium(u: Profile, days: Int?) = viewModelScope.launch {
+        val iso = days?.let {
+            val base = maxOf(Instant.now(), u.premiumInstant() ?: Instant.EPOCH)
+            base.plus(it.toLong(), ChronoUnit.DAYS).toString()
+        }
+        updateUser(u.id) { if (iso == null) setToNull("premium_until") else set("premium_until", iso) }
+    }
+
+    fun setBanned(u: Profile, v: Boolean) = viewModelScope.launch { updateUser(u.id) { set("banned", v) } }
+    fun setOwner(u: Profile, v: Boolean) = viewModelScope.launch { updateUser(u.id) { set("role", if (v) "owner" else "user") } }
+
+    private suspend fun updateUser(id: String, block: io.github.jan.supabase.postgrest.query.PostgrestUpdate.() -> Unit) {
+        runCatching { Supa.client.from("profiles").update(block) { filter { eq("id", id) } } }
+            .onSuccess { toast("Updated"); loadUsers() }
+            .onFailure { toast("Fail: ${it.message?.take(100)}") }
+    }
+
+    fun saveConfig(c: AppConfig) = viewModelScope.launch {
+        runCatching { Supa.client.from("app_config").update(c) { filter { eq("id", 1) } } }
+            .onSuccess { config.value = c; toast("Saved") }
+            .onFailure { toast("Fail: ${it.message?.take(100)}") }
+    }
+}
