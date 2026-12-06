@@ -14,27 +14,27 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 @Serializable
-private data class AResponse(val data: List<ATrack> = emptyList())
+private data class AudiusResponse(val data: List<AudiusTrack> = emptyList())
 
 @Serializable
-private data class AHosts(val data: List<String> = emptyList())
+private data class AudiusHosts(val data: List<String> = emptyList())
 
 @Serializable
-private data class AUser(val name: String = "")
+private data class AudiusUser(val name: String = "")
 
 @Serializable
-private data class AArtwork(
+private data class AudiusArtwork(
     @SerialName("150x150") val small: String? = null,
     @SerialName("480x480") val medium: String? = null,
     @SerialName("1000x1000") val large: String? = null,
 )
 
 @Serializable
-private data class ATrack(
+private data class AudiusTrack(
     val id: String,
     val title: String = "",
-    val user: AUser = AUser(),
-    val artwork: AArtwork? = null,
+    val user: AudiusUser = AudiusUser(),
+    val artwork: AudiusArtwork? = null,
     @SerialName("is_streamable") val isStreamable: Boolean = true,
 )
 
@@ -117,7 +117,7 @@ object AudiusApi {
     private fun discoverHosts(): List<String> {
         http.newCall(Request.Builder().url(DEFAULT_HOST).build()).execute().use { r ->
             if (!r.isSuccessful) return emptyList()
-            return json.decodeFromString<AHosts>(r.body!!.string()).data
+            return json.decodeFromString<AudiusHosts>(r.body!!.string()).data
         }
     }
 
@@ -129,7 +129,7 @@ object AudiusApi {
             .build()
         http.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) error("Audius HTTP ${r.code}")
-            return json.decodeFromString<AResponse>(r.body!!.string()).data
+            return json.decodeFromString<AudiusResponse>(r.body!!.string()).data
                 .filter { it.isStreamable }
                 .map {
                     val stream = "$h/v1/tracks/${it.id}/stream?app_name=$APP"
