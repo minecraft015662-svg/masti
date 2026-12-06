@@ -41,6 +41,12 @@ data class Playlist(
     @SerialName("owner_name") val ownerName: String = "",
     val name: String,
     @SerialName("is_public") val isPublic: Boolean = false,
+    @SerialName("cover_url") val coverUrl: String = "",
+    @SerialName("bg_url") val bgUrl: String = "",
+    // Yellow tick: sirf owner panel se milta hai
+    val official: Boolean = false,
+    // Blue tick: owner ki public playlist (server apne aap set karta hai)
+    @SerialName("owner_verified") val ownerVerified: Boolean = false,
 )
 
 @Serializable
@@ -74,4 +80,4 @@ data class AppConfig(
     @SerialName("free_playlist_limit") val freePlaylistLimit: Int = 1,
 )
 
-data class Now(val title: String, val artist: String, val image: String, val isPlaying: Boolean)
+data class Now(val id: String, val title: String, val artist: String, val image: String, val isPlaying: Boolean)

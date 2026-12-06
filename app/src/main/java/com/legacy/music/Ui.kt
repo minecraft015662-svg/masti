@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,12 +25,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
 val Accent = Color(0xFF8B7BFF)
-val CardBg = Color(0xFF141414)
 val Muted = Color(0xFF9A9A9A)
 val DiscordBlue = Color(0xFF5865F2)
+val BlueTick = Color(0xFF1D9BF0)   // owner ki public playlist
+val GoldTick = Color(0xFFFFC107)   // Official playlist (owner panel se)
 
 sealed interface Overlay {
     data class Pl(val p: Playlist) : Overlay
+    data object Liked : Overlay
+    data object Downloads : Overlay
     data object Owner : Overlay
 }
 
@@ -38,11 +42,24 @@ fun AppRoot(vm: AppViewModel) {
     val auth by vm.authState.collectAsState()
     val profile by vm.profile.collectAsState()
     val cfg by vm.config.collectAsState()
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = Accent, background = Color.Black, surface = Color(0xFF0D0D0D),
-        onBackground = Color.White, onSurface = Color.White,
-    )) {
-        Surface(Modifier.fillMaxSize(), color = Color.Black) {
+    val mode by vm.theme.collectAsState()
+    val dark = when (mode) { 1, 3 -> true; 2 -> false; else -> isSystemInDarkTheme() }
+    val scheme = when {
+        !dark -> lightColorScheme(
+            primary = Accent, background = Color(0xFFF6F6FA), surface = Color.White,
+            surfaceVariant = Color(0xFFE6E6EE), onBackground = Color(0xFF111111), onSurface = Color(0xFF111111),
+        )
+        mode == 3 -> darkColorScheme(
+            primary = Accent, background = Color.Black, surface = Color(0xFF0D0D0D),
+            surfaceVariant = Color(0xFF1E1E1E), onBackground = Color.White, onSurface = Color.White,
+        )
+        else -> darkColorScheme(
+            primary = Accent, background = Color(0xFF121212), surface = Color(0xFF1A1A1A),
+            surfaceVariant = Color(0xFF262626), onBackground = Color.White, onSurface = Color.White,
+        )
+    }
+    MaterialTheme(colorScheme = scheme) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             when {
                 auth == AuthState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                 auth == AuthState.LoggedOut -> LoginScreen(vm)
@@ -72,8 +89,17 @@ fun LoginScreen(vm: AppViewModel) {
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) { Text("Continue with Discord", fontSize = 16.sp) }
         }
-        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { MadeBy() }
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 48.dp))
     }
+}
+
+@Composable
+fun MadeBy() {
+    Text(
+        "Made by Sarthak34", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(24.dp),
+    )
 }
 
 @Composable
@@ -85,12 +111,12 @@ fun MainScreen(vm: AppViewModel) {
     BackHandler(overlay != null) { overlay = null }
 
     Scaffold(
-        containerColor = Color.Black,
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
             Column {
                 MiniPlayer(vm)
-                NavigationBar(containerColor = Color(0xFF0D0D0D)) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     listOf(
                         Icons.Default.Home to "Home", Icons.Default.Search to "Search",
                         Icons.Default.LibraryMusic to "Library", Icons.Default.Person to "You",
@@ -108,6 +134,14 @@ fun MainScreen(vm: AppViewModel) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (val o = overlay) {
                 is Overlay.Pl -> PlaylistScreen(vm, o.p) { overlay = null }
+                Overlay.Liked -> {
+                    val l by vm.liked.collectAsState()
+                    TrackListScreen(vm, "Liked songs", l) { overlay = null }
+                }
+                Overlay.Downloads -> {
+                    val d by vm.downloads.items.collectAsState()
+                    TrackListScreen(vm, "Downloads", d) { overlay = null }
+                }
                 Overlay.Owner -> OwnerPanel(vm) { overlay = null }
                 null -> when (tab) {
                     0 -> HomeScreen(vm) { overlay = it }
@@ -123,16 +157,24 @@ fun MainScreen(vm: AppViewModel) {
 @Composable
 fun MiniPlayer(vm: AppViewModel) {
     val now by vm.nowPlaying.collectAsState()
+    val liked by vm.liked.collectAsState()
     val n = now ?: return
+    val isLiked = liked.any { it.id == n.id }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp)).background(Color(0xFF2A2A2A)).padding(8.dp),
+            .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(n.image, 44)
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(n.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
             Text(n.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
+        }
+        IconButton({ vm.likeCurrent() }) {
+            Icon(
+                if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "like",
+                tint = if (isLiked) Accent else LocalContentColor.current,
+            )
         }
         IconButton({ vm.prev() }) { Icon(Icons.Default.SkipPrevious, "prev") }
         IconButton({ vm.togglePlay() }) {
@@ -146,15 +188,65 @@ fun MiniPlayer(vm: AppViewModel) {
 fun Cover(url: String?, size: Int) {
     AsyncImage(
         model = url?.takeIf { it.isNotBlank() }, contentDescription = null, contentScale = ContentScale.Crop,
-        modifier = Modifier.size(size.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF222222)),
+        modifier = Modifier.size(size.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
     )
+}
+
+/** Playlist ka cover (GIF bhi chalta hai). Cover nahi hai to icon dikhta hai. */
+@Composable
+fun PlaylistCover(p: Playlist, size: Int) {
+    Box(
+        Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        Alignment.Center,
+    ) {
+        if (p.coverUrl.isNotBlank()) {
+            AsyncImage(
+                model = p.coverUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(Icons.Default.QueueMusic, null, tint = Accent, modifier = Modifier.size((size / 2.5f).dp))
+        }
+    }
+}
+
+/**
+ * Yellow = Official playlist (owner panel se).
+ * Blue = owner ki public playlist.
+ * Baaki public/private playlists pe koi tick nahi.
+ */
+@Composable
+fun Tick(p: Playlist, size: Int = 16) {
+    if (p.official) {
+        Icon(Icons.Default.Verified, "Official playlist", tint = GoldTick, modifier = Modifier.size(size.dp))
+    } else if (p.isPublic && p.ownerVerified) {
+        Icon(Icons.Default.Verified, "Owner", tint = BlueTick, modifier = Modifier.size(size.dp))
+    }
+}
+
+@Composable
+fun PlaylistCard(p: Playlist, width: Int = 130, onClick: () -> Unit) {
+    Column(Modifier.width(width.dp).clickable(onClick = onClick)) {
+        PlaylistCover(p, width)
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+            Spacer(Modifier.width(4.dp))
+            Tick(p, 16)
+        }
+        Text(
+            if (p.official) "Official playlist" else "by ${p.ownerName}",
+            color = if (p.official) GoldTick else Muted, fontSize = 12.sp, maxLines = 1,
+        )
+    }
 }
 
 @Composable
 fun TrackRow(vm: AppViewModel, t: Track, onPlay: () -> Unit) {
     val dl by vm.downloads.items.collectAsState()
     val busy by vm.downloading.collectAsState()
+    val likedList by vm.liked.collectAsState()
     val isDl = dl.any { it.id == t.id }
+    val isLiked = likedList.any { it.id == t.id }
     var menu by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
     Row(
@@ -170,6 +262,7 @@ fun TrackRow(vm: AppViewModel, t: Track, onPlay: () -> Unit) {
         Box {
             IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "menu") }
             DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem(text = { Text(if (isLiked) "Unlike" else "Like") }, onClick = { menu = false; vm.toggleLike(t) })
                 DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
                 DropdownMenuItem(
                     text = { Text(if (isDl) "Remove download" else if (vm.isPremium) "Download" else "Download (Premium)") },

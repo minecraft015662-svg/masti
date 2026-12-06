@@ -27,3 +27,13 @@ Features
 - Downloads/maintenance wale checks app ke andar hain; modified (rooted) app unhe bypass kar sakta hai.
 - Audius ke tracks artists ke hain. Agar paid premium bechna hai to Audius ki terms aur artists ke rights check karo.
 - Ye project compile-test nahi hua; Gradle sync me version error aaye to bhej do.
+
+
+## v2 update (ticks, GIF, owner ID lock)
+1. Supabase SQL Editor me `supabase/update_v2.sql` ek baar Run karo.
+2. Owner = Discord ID `1538531002148986992` (apne aap owner ban jata hai, koi aur nahi ban sakta).
+3. Public playlist pe owner ka BLUE tick; YELLOW "Official playlist" tick sirf Owner panel > Playlists se.
+4. Playlist me pencil (Edit) dabake photo/GIF aur background GIF ka direct link daalo.
+5. Supabase > Authentication > Providers me Email provider band kar do (sirf Discord login rakho).
+
+Made by Sarthak34

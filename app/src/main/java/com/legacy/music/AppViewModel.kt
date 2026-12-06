@@ -44,13 +44,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val downloading = MutableStateFlow<Set<String>>(emptySet())
     val nowPlaying = MutableStateFlow<Now?>(null)
     val message = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val recent = MutableStateFlow<List<Track>>(emptyList())
+    val liked = MutableStateFlow<List<Track>>(emptyList())
+    val theme = MutableStateFlow(prefs.getInt("theme", 0))   // 0 Auto, 1 Dark, 2 White, 3 AMOLED
+    val plays = MutableStateFlow(prefs.getInt("plays", 0))
+    private var queue: List<Track> = emptyList()
+    private var lastId: String? = null
 
     private var controller: MediaController? = null
 
     val isPremium get() = profile.value?.isPremium == true
     private fun toast(s: String) { message.tryEmit(s) }
 
+    private fun loadList(key: String): List<Track> =
+        prefs.getString(key, null)?.let { runCatching { json.decodeFromString<List<Track>>(it) }.getOrNull() } ?: emptyList()
+
+    private fun saveList(key: String, l: List<Track>) = prefs.edit().putString(key, json.encodeToString(l)).apply()
+
     init {
+        recent.value = loadList("recent")
+        liked.value = loadList("liked")
         connectPlayer()
         // Offline start: purani profile cache se (premium_until check offline bhi chalta hai)
         prefs.getString("profile", null)?.let {
@@ -129,9 +142,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun sync(p: Player) {
         val m = p.currentMediaItem?.mediaMetadata
+        val id = p.currentMediaItem?.mediaId
         nowPlaying.value = m?.let {
-            Now(it.title?.toString() ?: "", it.artist?.toString() ?: "", it.artworkUri?.toString() ?: "", p.isPlaying)
+            Now(id ?: "", it.title?.toString() ?: "", it.artist?.toString() ?: "", it.artworkUri?.toString() ?: "", p.isPlaying)
         }
+        if (id != null && id != lastId) {
+            lastId = id
+            queue.find { it.id == id }?.let { noteRecent(it) }
+        }
+    }
+
+    private fun noteRecent(t: Track) {
+        recent.value = (listOf(t) + recent.value.filter { it.id != t.id }).take(20)
+        saveList("recent", recent.value)
+        plays.value += 1
+        prefs.edit().putInt("plays", plays.value).apply()
+    }
+
+    fun toggleLike(t: Track) {
+        val l = liked.value
+        liked.value = if (l.any { it.id == t.id }) l.filter { it.id != t.id } else listOf(t) + l
+        saveList("liked", liked.value)
+    }
+
+    fun likeCurrent() {
+        val id = nowPlaying.value?.id ?: return
+        (queue.find { it.id == id } ?: liked.value.find { it.id == id } ?: recent.value.find { it.id == id })
+            ?.let { toggleLike(it) }
+    }
+
+    fun setTheme(mode: Int) { theme.value = mode; prefs.edit().putInt("theme", mode).apply() }
+
+    fun mixCount(): Int = (liked.value + recent.value).distinctBy { it.id }.size.takeIf { it > 0 } ?: home.value.size
+
+    fun dailyMix() {
+        val base = (liked.value + recent.value).distinctBy { it.id }.ifEmpty { home.value }
+        if (base.isNotEmpty()) play(base.shuffled().take(25), 0)
     }
 
     private fun resolve(t: Track) = downloads.items.value.find { it.id == t.id } ?: t
@@ -149,6 +195,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun play(list: List<Track>, index: Int) {
         val c = controller ?: return toast("Player ready nahi hai")
+        queue = list
         c.setMediaItems(list.map { resolve(it).toItem() }, index, 0L)
         c.prepare(); c.play()
     }
@@ -181,8 +228,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun loadPublic() {
         runCatching {
-            Supa.client.from("playlists").select { filter { eq("is_public", true) }; limit(20) }.decodeList<Playlist>()
-        }.onSuccess { publicPlaylists.value = it }
+            Supa.client.from("playlists").select { filter { eq("is_public", true) }; limit(50) }.decodeList<Playlist>()
+        }.onSuccess { publicPlaylists.value = it.sortedByDescending { p -> p.official } }
+    }
+
+    fun refreshPublic() = viewModelScope.launch { loadPublic() }
+
+    /** Playlist ka naam, cover (GIF ok) aur background (GIF ok) badlo. */
+    suspend fun savePlaylistLook(pl: Playlist, name: String, cover: String, bg: String): Playlist? {
+        val r = runCatching {
+            Supa.client.from("playlists").update({
+                set("name", name); set("cover_url", cover); set("bg_url", bg)
+            }) { filter { eq("id", pl.id) } }
+            Supa.client.from("playlists").select { filter { eq("id", pl.id) } }.decodeSingle<Playlist>()
+        }
+        r.onFailure { toast(it.message?.take(120) ?: "Save fail") }
+        loadPlaylists(); loadPublic()
+        return r.getOrNull()
+    }
+
+    /** Yellow "Official playlist" tick: sirf owner (server bhi check karta hai). */
+    fun setOfficial(pl: Playlist, v: Boolean) = viewModelScope.launch {
+        runCatching { Supa.client.from("playlists").update({ set("official", v) }) { filter { eq("id", pl.id) } } }
+            .onSuccess { toast(if (v) "Official tick diya" else "Official tick hataya"); loadPublic(); loadPlaylists() }
+            .onFailure { toast(it.message?.take(120) ?: "Error") }
     }
 
     fun createPlaylist(name: String, wantPublic: Boolean) = viewModelScope.launch {
@@ -244,7 +313,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setBanned(u: Profile, v: Boolean) = viewModelScope.launch { updateUser(u.id) { set("banned", v) } }
-    fun setOwner(u: Profile, v: Boolean) = viewModelScope.launch { updateUser(u.id) { set("role", if (v) "owner" else "user") } }
 
     private suspend fun updateUser(id: String, block: io.github.jan.supabase.postgrest.query.PostgrestUpdate.() -> Unit) {
         runCatching { Supa.client.from("profiles").update(block) { filter { eq("id", id) } } }

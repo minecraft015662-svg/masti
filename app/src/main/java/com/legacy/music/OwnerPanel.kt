@@ -27,9 +27,10 @@ fun OwnerPanel(vm: AppViewModel, onBack: () -> Unit) {
         }
         TabRow(selectedTabIndex = tab) {
             Tab(tab == 0, { tab = 0 }) { Text("Users", Modifier.padding(14.dp)) }
-            Tab(tab == 1, { tab = 1 }) { Text("App control", Modifier.padding(14.dp)) }
+            Tab(tab == 1, { tab = 1 }) { Text("Playlists", Modifier.padding(14.dp)) }
+            Tab(tab == 2, { tab = 2 }) { Text("App control", Modifier.padding(14.dp)) }
         }
-        if (tab == 0) UsersTab(vm) else ControlTab(vm)
+        when (tab) { 0 -> UsersTab(vm); 1 -> PlaylistsTab(vm); else -> ControlTab(vm) }
     }
 }
 
@@ -64,7 +65,6 @@ private fun UsersTab(vm: AppViewModel) {
                             DropdownMenuItem(text = { Text("Remove premium") }, onClick = { menu = false; vm.grantPremium(u, null) })
                             if (u.id != me?.id) {
                                 DropdownMenuItem(text = { Text(if (u.banned) "Unban" else "Ban") }, onClick = { menu = false; vm.setBanned(u, !u.banned) })
-                                DropdownMenuItem(text = { Text(if (u.isOwner) "Remove owner" else "Make owner") }, onClick = { menu = false; vm.setOwner(u, !u.isOwner) })
                             }
                         }
                     }
@@ -96,5 +96,32 @@ private fun ControlTab(vm: AppViewModel) {
         Button({
             vm.saveConfig(AppConfig(1, maintenance, note.trim(), dlOn, limit.toIntOrNull() ?: 1))
         }, Modifier.fillMaxWidth()) { Text("Save") }
+    }
+}
+
+@Composable
+private fun PlaylistsTab(vm: AppViewModel) {
+    val pubs by vm.publicPlaylists.collectAsState()
+    LaunchedEffect(Unit) { vm.refreshPublic() }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Text("Public playlists. Yellow tick = Official playlist (sirf yahin se mil sakta hai).",
+                color = Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        }
+        if (pubs.isEmpty()) item { Text("Abhi koi public playlist nahi hai.", color = Muted, modifier = Modifier.padding(16.dp)) }
+        items(pubs) { p ->
+            Row(Modifier.fillMaxWidth().padding(16.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlaylistCover(p, 48)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                        Spacer(Modifier.width(4.dp)); Tick(p, 16)
+                    }
+                    Text("by ${p.ownerName}", color = Muted, fontSize = 12.sp, maxLines = 1)
+                }
+                if (p.official) OutlinedButton({ vm.setOfficial(p, false) }) { Text("Remove") }
+                else Button({ vm.setOfficial(p, true) }) { Text("Official") }
+            }
+        }
     }
 }
