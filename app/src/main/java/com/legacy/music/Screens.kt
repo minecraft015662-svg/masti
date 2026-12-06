@@ -346,7 +346,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         if (!online) {
             // ----- Offline: only downloaded songs can be searched and played -----
             val local = if (q.isBlank()) dls else dls.filter { it.title.contains(q, true) || it.artist.contains(q, true) }
-            item { SectionHeader("Downloaded songs", if (dls.isEmpty()) "" else "${local.size} songs") {} }
+            item { SectionHeader("Downloaded songs", if (dls.isEmpty()) "" else "${local.size} songs", {}, link = false) }
             if (local.isEmpty()) item {
                 Text(
                     if (dls.isEmpty()) "You are offline and have no downloaded songs yet." else "No downloaded song matches \"$q\".",
