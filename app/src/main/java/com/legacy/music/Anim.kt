@@ -59,12 +59,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+
+/** Global switch for the "Vibration feedback" setting. */
+object Haptics { @Volatile var enabled = true }
 
 /** Clickable that shrinks slightly while pressed and springs back (bouncy press feedback). */
 fun Modifier.bounceClick(onClick: () -> Unit): Modifier = composed {
@@ -75,9 +80,13 @@ fun Modifier.bounceClick(onClick: () -> Unit): Modifier = composed {
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "press",
     )
+    val haptic = LocalHapticFeedback.current
     this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = source, indication = LocalIndication.current, onClick = onClick)
+        .clickable(interactionSource = source, indication = LocalIndication.current) {
+            if (Haptics.enabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        }
 }
 
 /** List item entrance: fades in and slides up, staggered by the item's index. Plays once per item. */

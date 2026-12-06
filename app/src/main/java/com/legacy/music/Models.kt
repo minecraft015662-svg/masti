@@ -36,6 +36,7 @@ data class Track(
     val audioUrl: String = "",
     val downloadUrl: String = "",
     val downloadAllowed: Boolean = false,
+    val plays: Long = 0,
     // Only for downloaded songs (files stored on the device)
     val localAudio: String? = null,
     val localImage: String? = null,

@@ -36,6 +36,7 @@ private data class AudiusTrack(
     val user: AudiusUser = AudiusUser(),
     val artwork: AudiusArtwork? = null,
     @SerialName("is_streamable") val isStreamable: Boolean = true,
+    @SerialName("play_count") val playCount: Long = 0,
 )
 
 /**
@@ -65,8 +66,58 @@ object AudiusApi {
     suspend fun trending(time: String = "week"): List<Track> =
         fetch("tracks/trending", mapOf("time" to time))
 
-    suspend fun search(q: String): List<Track> =
-        fetch("tracks/search", mapOf("query" to q))
+    private fun norm(s: String): String =
+        s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    /** Higher = better match: exact title first, then title/artist containing the words, then popularity. */
+    private fun score(t: Track, q: String, tokens: List<String>): Double {
+        val title = norm(t.title)
+        val hay = "$title ${norm(t.artist)}"
+        var s = 0.0
+        when {
+            title == q -> s += 100.0
+            title.startsWith(q) -> s += 70.0
+            title.contains(q) -> s += 55.0
+            hay.contains(q) -> s += 40.0
+        }
+        val matched = tokens.count { hay.contains(it) }
+        s += 40.0 * matched / tokens.size
+        if (matched == tokens.size) s += 20.0
+        return s + kotlin.math.ln(1.0 + t.plays) * 1.5
+    }
+
+    private fun matchedTokens(t: Track, tokens: List<String>): Int {
+        val hay = "${norm(t.title)} ${norm(t.artist)}"
+        return tokens.count { hay.contains(it) }
+    }
+
+    /**
+     * Search with our own ranking: songs whose title or artist really match the words come first,
+     * and unrelated songs are hidden. Results of "relevant" and "popular" sorting are merged.
+     */
+    suspend fun search(raw: String): List<Track> = coroutineScope {
+        val q = norm(raw)
+        val tokens = q.split(" ").filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return@coroutineScope emptyList()
+
+        suspend fun run(query: String, sort: String) =
+            runCatching { fetch("tracks/search", mapOf("query" to query, "sort_method" to sort, "limit" to "50")) }
+
+        val first = listOf(async { run(raw.trim(), "relevant") }, async { run(raw.trim(), "popular") }).awaitAll()
+        if (first.all { it.isFailure }) throw first.first().exceptionOrNull() ?: IllegalStateException("Search failed")
+        var pool = first.flatMap { it.getOrDefault(emptyList()) }
+
+        // Few real matches (for example a long query with several song names): search the words separately too
+        val strong = pool.count { matchedTokens(it, tokens) == tokens.size }
+        if (strong < 5 && tokens.size > 1) {
+            val parts = (listOf(tokens.take(2).joinToString(" ")) + tokens).distinct().take(5)
+            pool = pool + parts.map { p -> async { run(p, "relevant") } }.awaitAll().flatMap { it.getOrDefault(emptyList()) }
+        }
+
+        val unique = pool.distinctBy { it.id }
+        val related = unique.filter { matchedTokens(it, tokens) > 0 }
+        (related.ifEmpty { unique }).sortedByDescending { score(it, q, tokens) }.take(60)
+    }
 
     /** Indian feed: a mix of Hindi, Punjabi, Bollywood, desi hip hop and more. */
     suspend fun india(): List<Track> = coroutineScope {
@@ -139,8 +190,10 @@ object AudiusApi {
     private fun request(h: String, path: String, extra: Map<String, String>): List<Track> {
         val url = "$h/v1/$path".toHttpUrl().newBuilder()
             .addQueryParameter("app_name", APP)
-            .addQueryParameter("limit", "30")
-            .apply { extra.forEach { (k, v) -> addQueryParameter(k, v) } }
+            .apply {
+                if ("limit" !in extra) addQueryParameter("limit", "30")
+                extra.forEach { (k, v) -> addQueryParameter(k, v) }
+            }
             .build()
         http.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) error("Audius HTTP ${r.code}")
@@ -156,6 +209,7 @@ object AudiusApi {
                         audioUrl = stream,
                         downloadUrl = stream,
                         downloadAllowed = true,
+                        plays = it.playCount,
                     )
                 }
         }

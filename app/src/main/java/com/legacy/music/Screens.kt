@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -81,7 +83,7 @@ private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .45f)))
         Column(Modifier.align(Alignment.CenterStart).padding(16.dp)) {
-            Text("OFFICIAL PLAYLIST", color = GoldTick, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("ALBUM OF THE WEEK", color = GoldTick, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(p.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(4.dp))
@@ -89,6 +91,54 @@ private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
             }
             Text("by ${p.ownerName}", color = Color.White.copy(alpha = .7f), fontSize = 12.sp)
         }
+    }
+}
+
+@Composable
+private fun StatBox(value: Int, label: String, modifier: Modifier = Modifier) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)) {
+        Text(value.toString(), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Muted, fontSize = 12.sp)
+    }
+}
+
+private fun storageText(bytes: Long, count: Int): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    val size = if (mb < 1) "${bytes / 1024} KB" else String.format(java.util.Locale.US, "%.0f MB", mb)
+    return "$count songs • $size used"
+}
+
+@Composable
+private fun OfflineHome(vm: AppViewModel) {
+    val dls by vm.downloads.items.collectAsState()
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(24.dp, 28.dp, 24.dp, 8.dp).entrance(0), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(84.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Accent, Accent2))),
+                    Alignment.Center,
+                ) { Icon(Icons.Default.CloudOff, null, tint = Color.White, modifier = Modifier.size(42.dp)) }
+                Text("You are offline", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
+                Text(
+                    if (dls.isEmpty()) "You have no downloaded songs yet. Download songs while you are online (Premium) to listen without internet."
+                    else "No internet, but your downloaded songs are ready to play.",
+                    color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+        if (dls.isNotEmpty()) {
+            item {
+                Row(Modifier.padding(16.dp, 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GradientButton("Play downloads") { vm.play(dls, 0) }
+                    OutlinedButton({ vm.shufflePlay(dls) }, Modifier.height(48.dp), shape = RoundedCornerShape(24.dp)) {
+                        Icon(Icons.Default.Shuffle, null); Text(" Shuffle")
+                    }
+                }
+            }
+            item { SectionTitle("Downloaded songs") }
+            itemsIndexed(dls) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(dls, i) } }
+        }
+        item { MadeBy() }
     }
 }
 
@@ -104,6 +154,8 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val me by vm.profile.collectAsState()
     val cfg by vm.config.collectAsState()
     val featured = pubs.firstOrNull { it.official }
+    val online by vm.online.collectAsState()
+    if (!online) { OfflineHome(vm); return }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -148,7 +200,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             }
         }
         if (recent.isNotEmpty()) {
-            item { SectionTitle("Recently played") }
+            item { SectionHeader("Recently played", "Clear") { vm.clearRecent() } }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(recent) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(recent, i) } } }
@@ -180,14 +232,14 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             }
         }
         if (pubs.isNotEmpty()) {
-            item { SectionTitle("Playlists for you") }
+            item { SectionTitle("Top playlists") }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(pubs) { i, p -> Box(Modifier.entrance(i)) { PlaylistCard(p) { open(Overlay.Pl(p)) } } }
                 }
             }
         }
-        item { SectionTitle("Indian vibes") }
+        item { SectionHeader("Trending now", "Most played on the app") { vm.play(tracks, 0) } }
         when {
             tracks.isNotEmpty() -> itemsIndexed(tracks) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(tracks, i) } }
             loading -> items(6) { SkeletonRow() }
@@ -239,7 +291,7 @@ private fun GenreCard(g: Genre, index: Int, modifier: Modifier = Modifier, onCli
 }
 
 @Composable
-fun SearchScreen(vm: AppViewModel) {
+fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val results by vm.results.collectAsState()
     val searching by vm.searching.collectAsState()
     val recent by vm.recent.collectAsState()
@@ -247,6 +299,8 @@ fun SearchScreen(vm: AppViewModel) {
     val explore by vm.explore.collectAsState()
     val hits by vm.hits.collectAsState()
     val home by vm.home.collectAsState()
+    val online by vm.online.collectAsState()
+    val dls by vm.downloads.items.collectAsState()
     var q by rememberSaveable { mutableStateOf("") }
     val suggestions = explore.ifEmpty { hits }.ifEmpty { home }
 
@@ -254,7 +308,7 @@ fun SearchScreen(vm: AppViewModel) {
     // Live search: starts by itself shortly after you stop typing
     LaunchedEffect(q) {
         if (q.isBlank()) vm.clearResults()
-        else { delay(450); vm.search(q, save = false) }
+        else if (online) { delay(450); vm.search(q, save = false) }
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
@@ -281,7 +335,25 @@ fun SearchScreen(vm: AppViewModel) {
             }
         }
 
-        if (q.isBlank()) {
+        item {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf("Punjabi", "Hindi", "English", "Old Hindi", "Lofi", "Party", "Romantic")) { c ->
+                    FilterChip(selected = q == c, onClick = { q = c; if (online) vm.search(c, save = true) }, label = { Text(c) })
+                }
+            }
+        }
+        if (!online) {
+            // ----- Offline: only downloaded songs can be searched and played -----
+            val local = if (q.isBlank()) dls else dls.filter { it.title.contains(q, true) || it.artist.contains(q, true) }
+            item { SectionHeader("Downloaded songs", if (dls.isEmpty()) "" else "${local.size} songs") {} }
+            if (local.isEmpty()) item {
+                Text(
+                    if (dls.isEmpty()) "You are offline and have no downloaded songs yet." else "No downloaded song matches \"$q\".",
+                    color = Muted, modifier = Modifier.padding(16.dp),
+                )
+            }
+            itemsIndexed(local) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(local, i) } }
+        } else if (q.isBlank()) {
             // ----- Nothing typed yet: show songs and ways to browse -----
             if (history.isNotEmpty()) {
                 item {
@@ -324,6 +396,10 @@ fun SearchScreen(vm: AppViewModel) {
                     }
                 }
                 itemsIndexed(recent.take(8)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(recent, i) } }
+            }
+            if (dls.isNotEmpty()) {
+                item { SectionHeader("Downloads", "See all") { open(Overlay.Downloads) } }
+                itemsIndexed(dls.take(4)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(dls, i) } }
             }
         } else {
             // ----- Results -----
@@ -557,6 +633,9 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val dls by vm.downloads.items.collectAsState()
     val liked by vm.liked.collectAsState()
     val plays by vm.plays.collectAsState()
+    val weekPlays by vm.weekPlays.collectAsState()
+    val topArtist by vm.topArtist.collectAsState()
+    val vibration by vm.vibration.collectAsState()
     val theme by vm.theme.collectAsState()
     val p = me
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -593,8 +672,12 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                         else if (p?.isPremium == true) "Active until ${p.premiumUntil?.take(10)}"
                         else "Free plan", color = Muted, fontSize = 13.sp,
                     )
-                    listOf("Download songs, listen offline", "Public playlists", "No ads (for everyone)")
-                        .forEach { Text("✓  $it", fontSize = 14.sp) }
+                    listOf(
+                        "Download songs, listen offline", "Public playlists stay public",
+                        "Green ring around your profile photo", "No ads (for everyone)",
+                    ).forEach {
+                        Row { Text("✓  ", color = PremiumGreen, fontWeight = FontWeight.Bold); Text(it, fontSize = 14.sp) }
+                    }
                 }
             }
         }
@@ -618,11 +701,36 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(3)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Your stats", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Total plays: $plays", color = Muted, fontSize = 14.sp)
-                    Text("Liked songs: ${liked.size}", color = Muted, fontSize = 14.sp)
-                    Text("Downloads: ${dls.size}", color = Muted, fontSize = 14.sp)
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Vibration feedback", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("A tiny vibration when you tap buttons.", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Switch(vibration, { vm.setVibration(it) })
+                    }
+                }
+            }
+        }
+        item { Column {
+            Text("Your stats", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatBox(weekPlays, "Plays this week", Modifier.weight(1f))
+                    StatBox(plays, "Plays in total", Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatBox(liked.size, "Liked songs", Modifier.weight(1f))
+                    StatBox(dls.size, "Downloads", Modifier.weight(1f))
+                }
+            }
+            if (topArtist != null) Text("Your top artist: $topArtist", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        } }
+        item {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Download, null, tint = Accent)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Downloads", fontWeight = FontWeight.SemiBold)
+                    Text(storageText(vm.downloads.sizeBytes(), dls.size), color = Muted, fontSize = 12.sp)
                 }
             }
         }
@@ -642,6 +750,7 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         }
         item { OutlinedButton({ vm.refreshAll() }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Text("  Refresh") } }
         item { OutlinedButton({ vm.logout() }, Modifier.fillMaxWidth()) { Text("Log out") } }
+        item { Text("Nova Music v2.0", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
         item { MadeBy() }
     }
 }

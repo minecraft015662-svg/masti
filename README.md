@@ -13,6 +13,9 @@
 - Profile badges: the owner gets a blue tick, Premium users get a green ring around their profile photo
 - Seek bar in the mini player and full player: tap or drag to go forward / back in the song
 - Faster: heard songs are cached on the device (300 MB), the Home feed opens instantly from the last visit, images are decoded at the size they are shown
+- Offline mode: a "You are offline" banner, the Home tab switches to your downloaded songs, Search finds downloaded songs, songs that are not downloaded are skipped
+- Downloaded songs play from the phone (fixed: local files are now read by the player's file data source)
+- You tab: stats (plays this week / in total, liked, downloads, top artist), vibration feedback switch, downloads storage used
 - Smooth animations: animated screen transitions, bouncy press feedback, staggered list entrances, loading skeletons, equalizer bars on the playing song, animated mini player and full player
 
 ## Setup (10 minutes)

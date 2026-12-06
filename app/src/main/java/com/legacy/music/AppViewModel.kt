@@ -5,6 +5,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -81,6 +84,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val profileError = MutableStateFlow<String?>(null)
     val lyrics = MutableStateFlow<Lyrics?>(null)
     val lyricsLoading = MutableStateFlow(false)
+    /** false when the phone has no internet. Downloaded songs still play. */
+    val online = MutableStateFlow(true)
+    val vibration = MutableStateFlow(prefs.getBoolean("vibration", true))
+    val weekPlays = MutableStateFlow(0)
+    val topArtist = MutableStateFlow<String?>(null)
     val queueList = MutableStateFlow<List<Track>>(emptyList())
     val queueIndex = MutableStateFlow(0)
     private var sleepJob: Job? = null
@@ -106,11 +114,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         recent.value = loadList("recent")
+        myPlaylists.value = prefs.getString("my_playlists", null)?.let { runCatching { json.decodeFromString<List<Playlist>>(it) }.getOrNull() } ?: emptyList()
         // Show the last feed instantly while the new one loads
         home.value = loadList("home_cache")
         homeLoading.value = home.value.isEmpty()
         liked.value = loadList("liked")
         searchHistory.value = prefs.getString("search_history", "")!!.split("\n").filter { it.isNotBlank() }
+        Haptics.enabled = vibration.value
+        loadStats()
+        watchNetwork()
         connectPlayer()
         // Offline start: use the cached profile (the premium expiry check also works offline)
         prefs.getString("profile", null)?.let {
@@ -130,6 +142,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    // ---------- Network ----------
+    private fun watchNetwork() {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        fun hasNet(caps: NetworkCapabilities?) = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        online.value = hasNet(cm.getNetworkCapabilities(cm.activeNetwork))
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val wasOffline = !online.value
+                    online.value = true
+                    if (wasOffline && authState.value == AuthState.In) refreshAll()
+                }
+                override fun onLost(network: Network) { online.value = false }
+            })
+        }
+    }
+
+    // ---------- Stats and settings ----------
+    private fun loadStats() {
+        val week = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+        weekPlays.value = playLog().count { it >= week }
+        topArtist.value = artistCounts().maxByOrNull { it.value }?.key
+    }
+
+    private fun playLog(): List<Long> =
+        prefs.getString("play_log", "")!!.split(",").mapNotNull { it.toLongOrNull() }
+
+    private fun artistCounts(): Map<String, Int> =
+        prefs.getString("artist_counts", "")!!.split("\n").mapNotNull {
+            val i = it.lastIndexOf('\t')
+            if (i <= 0) null else it.substring(0, i) to (it.substring(i + 1).toIntOrNull() ?: 0)
+        }.toMap()
+
+    private fun logPlay(t: Track) {
+        val log = (playLog() + System.currentTimeMillis()).takeLast(500)
+        val counts = artistCounts().toMutableMap()
+        counts[t.artist] = (counts[t.artist] ?: 0) + 1
+        prefs.edit()
+            .putString("play_log", log.joinToString(","))
+            .putString("artist_counts", counts.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+            .apply()
+        loadStats()
+    }
+
+    fun setVibration(on: Boolean) {
+        vibration.value = on
+        Haptics.enabled = on
+        prefs.edit().putBoolean("vibration", on).apply()
     }
 
     // ---------- Auth ----------
@@ -198,10 +260,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.edit().putString("profile", json.encodeToString(p)).apply()
             if (p.banned) { toast("This account has been banned."); logout() }
         } else {
-            profileSynced.value = false
+            profileSynced.value = !online.value
             // Keep the app usable: use the cached profile, or build one from the login data
             if (profile.value == null) profile.value = fallbackProfile(user)
             val why = r.exceptionOrNull()?.message
+            if (!online.value) return
             profileError.value = why?.take(160)
             val denied = why?.contains("permission denied", ignoreCase = true) == true
             toast(
@@ -222,7 +285,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         homeLoading.value = true
         runCatching { AudiusApi.india().ifEmpty { AudiusApi.trending() } }
             .onSuccess { home.value = it; saveList("home_cache", it) }
-            .onFailure { if (home.value.isEmpty()) toast("Couldn't load songs. Check your internet connection.") }
+            .onFailure { if (home.value.isEmpty() && online.value) toast("Couldn't load songs. Check your internet connection.") }
         homeLoading.value = false
     }
 
@@ -289,12 +352,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             override fun onEvents(player: Player, events: Player.Events) = sync(player)
 
             override fun onPlayerError(error: PlaybackException) {
-                // A track that can't be streamed shouldn't stop the whole queue
+                // A song that can't be played shouldn't stop the whole queue
+                val offline = !online.value
                 if (c.hasNextMediaItem()) {
-                    toast("Couldn't play that song, skipping to the next one.")
+                    toast(if (offline) "No internet: skipping songs that aren't downloaded." else "Couldn't play that song, skipping to the next one.")
                     c.seekToNext(); c.prepare(); c.play()
                 } else {
-                    toast("Couldn't play that song. Check your internet connection.")
+                    toast(if (offline) "You are offline. Only downloaded songs can play." else "Couldn't play that song. Check your internet connection.")
                 }
             }
         })
@@ -318,6 +382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saveList("recent", recent.value)
         plays.value += 1
         prefs.edit().putInt("plays", plays.value).apply()
+        logPlay(t)
     }
 
     fun toggleLike(t: Track) {
@@ -487,8 +552,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playlistsLoading.value = true
         runCatching {
             Supa.client.from("playlists").select { filter { eq("owner_id", uid) } }.decodeList<Playlist>()
-        }.onSuccess { myPlaylists.value = it }
-            .onFailure { toast("Couldn't load your playlists: ${it.message?.take(100)}") }
+        }.onSuccess { myPlaylists.value = it; prefs.edit().putString("my_playlists", json.encodeToString(it)).apply() }
+            .onFailure { if (online.value) toast("Couldn't load your playlists: ${it.message?.take(100)}") }
         playlistsLoading.value = false
     }
 
@@ -496,7 +561,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching {
             Supa.client.from("playlists").select { filter { eq("is_public", true) }; limit(50) }.decodeList<Playlist>()
         }.onSuccess { publicPlaylists.value = it.sortedByDescending { p -> p.official } }
-            .onFailure { toast("Couldn't load public playlists: ${it.message?.take(100)}") }
+            .onFailure { if (online.value) toast("Couldn't load public playlists: ${it.message?.take(100)}") }
     }
 
     fun refreshPlaylists() = viewModelScope.launch { loadPlaylists(); loadPublic() }

@@ -58,5 +58,8 @@ class DownloadStore(ctx: Context) {
         persist()
     }
 
+    /** Space used by downloaded songs, in bytes. */
+    fun sizeBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
+
     fun clearAll() = _items.value.toList().forEach { delete(it) }
 }

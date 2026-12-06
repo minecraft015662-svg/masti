@@ -207,7 +207,9 @@ fun MainScreen(vm: AppViewModel) {
             }
         },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Column(Modifier.padding(pad).fillMaxSize()) {
+        OfflineBanner(vm)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(
                 targetState = ScreenKey(tab, overlay),
                 transitionSpec = {
@@ -250,12 +252,13 @@ fun MainScreen(vm: AppViewModel) {
                     Overlay.Player -> PlayerScreen(vm, { overlay = null }) { overlay = Overlay.Pl(it) }
                     null -> when (key.tab) {
                         0 -> HomeScreen(vm) { overlay = it }
-                        1 -> SearchScreen(vm)
+                        1 -> SearchScreen(vm) { overlay = it }
                         2 -> LibraryScreen(vm) { overlay = it }
                         else -> YouScreen(vm) { overlay = it }
                     }
                 }
             }
+        }
         }
     }
 }
@@ -475,6 +478,32 @@ fun TrackRow(
                 } }
             },
         )
+    }
+}
+
+@Composable
+fun SectionHeader(text: String, action: String, onAction: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(16.dp, 16.dp, 16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(action, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(onClick = onAction).padding(4.dp))
+    }
+}
+
+/** Slides in at the top while the phone has no internet. */
+@Composable
+fun OfflineBanner(vm: AppViewModel) {
+    val online by vm.online.collectAsState()
+    AnimatedVisibility(!online, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF3A2A12)).padding(16.dp, 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.CloudOff, null, tint = Color(0xFFFFB74D), modifier = Modifier.size(22.dp))
+            Column(Modifier.padding(start = 12.dp)) {
+                Text("You are offline", fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Your downloaded songs still play. Everything else needs internet.", color = Color.White.copy(alpha = .7f), fontSize = 12.sp)
+            }
+        }
     }
 }
 
