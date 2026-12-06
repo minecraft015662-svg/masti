@@ -3,7 +3,12 @@ package com.legacy.music
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -22,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +40,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,14 +61,28 @@ private fun tint(active: Boolean): Color =
     animateColorAsState(if (active) Accent else Color.White, tween(250), label = "tint").value
 
 @Composable
-private fun QueueRow(t: Track, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().bounceClick(onClick).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun QueueRow(t: Track, onClick: () -> Unit, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().bounceClick(onClick).padding(16.dp, 4.dp, 4.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Cover(t.localImage ?: t.image, 52)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
             Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 13.sp)
         }
+        IconButton(onRemove) { Icon(Icons.Default.Close, "Remove from queue", tint = Muted) }
     }
+}
+
+/** One lyric line. The line that is being sung grows and lights up. */
+@Composable
+private fun LyricRow(text: String, active: Boolean, onClick: () -> Unit) {
+    val color by animateColorAsState(if (active) Color.White else Muted, tween(300), label = "lyricColor")
+    val sc by animateFloatAsState(if (active) 1.06f else 1f, tween(300), label = "lyricScale")
+    Text(
+        if (text.isBlank()) "♪" else text, color = color, fontSize = 20.sp,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 8.dp)
+            .graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, 0.5f) },
+    )
 }
 
 /** The full player that opens when you tap the mini player. */
@@ -79,6 +100,9 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
     val queue by vm.queueList.collectAsState()
     val qIndex by vm.queueIndex.collectAsState()
     val pubs by vm.publicPlaylists.collectAsState()
+    val lyr by vm.lyrics.collectAsState()
+    val lyrLoading by vm.lyricsLoading.collectAsState()
+    val listState = rememberLazyListState()
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var related by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -87,6 +111,19 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
 
     val n = now
     LaunchedEffect(n?.id) { related = n?.let { vm.related(it.artist, it.id) } ?: emptyList() }
+    LaunchedEffect(n?.id) { if (n != null) vm.loadLyrics(n.title, n.artist) }
+    val ly = lyr
+    val curLine = if (ly != null && ly.synced) ly.lines.indexOfLast { it.timeMs <= pos + 300 } else -1
+    // Lyrics tab: the list follows the song (first lyric item sits after the 8 header items)
+    LaunchedEffect(curLine, tab) {
+        if (tab == 1 && curLine >= 0) listState.animateScrollToItem(8 + curLine, -300)
+    }
+    val infinite = rememberInfiniteTransition(label = "playerGlow")
+    val glowAlpha by infinite.animateFloat(
+        initialValue = 0.15f, targetValue = 0.5f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glowAlpha",
+    )
 
     if (n == null) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -116,7 +153,7 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .35f), Color(0xFF0A0A0A)))))
         CompositionLocalProvider(LocalContentColor provides Color.White) {
-            LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClose) { Icon(Icons.Default.KeyboardArrowDown, "Close", Modifier.size(32.dp)) }
@@ -124,13 +161,21 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
                     }
                 }
                 item {
-                    Crossfade(targetState = n.image, animationSpec = tween(500), label = "art") { img ->
-                        AsyncImage(
-                            model = img.takeIf { it.isNotBlank() }, contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.padding(horizontal = 40.dp, vertical = 8.dp).fillMaxWidth().aspectRatio(1f)
-                                .graphicsLayer { scaleX = artScale; scaleY = artScale }
-                                .clip(RoundedCornerShape(16.dp)).background(Color(0xFF222222)),
+                    Box(Modifier.padding(horizontal = 40.dp, vertical = 8.dp).fillMaxWidth().aspectRatio(1f)) {
+                        // Soft glow that pulses while the music plays
+                        Box(
+                            Modifier.fillMaxSize()
+                                .graphicsLayer { scaleX = artScale * 1.04f; scaleY = artScale * 1.04f; alpha = if (n.isPlaying) glowAlpha else 0f }
+                                .blur(36.dp).background(Accent, RoundedCornerShape(16.dp)),
                         )
+                        Crossfade(targetState = n.image, animationSpec = tween(500), label = "art") { img ->
+                            AsyncImage(
+                                model = img.takeIf { it.isNotBlank() }, contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                                    .graphicsLayer { scaleX = artScale; scaleY = artScale }
+                                    .clip(RoundedCornerShape(16.dp)).background(Color(0xFF222222)),
+                            )
+                        }
                     }
                 }
                 item {
@@ -235,9 +280,19 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
                     0 -> {
                         val upcoming = queue.withIndex().filter { it.index > qIndex }
                         if (upcoming.isEmpty()) item { Text("There are no more songs in the queue.", color = Muted, modifier = Modifier.padding(16.dp)) }
-                        items(upcoming) { iv -> QueueRow(iv.value) { vm.skipTo(iv.index) } }
+                        items(upcoming) { iv -> QueueRow(iv.value, { vm.skipTo(iv.index) }, { vm.removeFromQueue(iv.index) }) }
                     }
-                    1 -> item { Text("Lyrics aren't available yet.", color = Muted, modifier = Modifier.padding(16.dp)) }
+                    1 -> when {
+                        lyrLoading -> item {
+                            Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
+                        }
+                        ly == null -> item { Text("No lyrics found for this song.", color = Muted, modifier = Modifier.padding(16.dp)) }
+                        else -> itemsIndexed(ly.lines) { i, line ->
+                            LyricRow(line.text, active = ly.synced && i == curLine) {
+                                if (ly.synced && line.timeMs >= 0) vm.seekTo(line.timeMs)
+                            }
+                        }
+                    }
                     else -> {
                         item { Text("You might also like", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp)) }
                         if (related.isEmpty()) item { Text("No related songs found.", color = Muted, modifier = Modifier.padding(16.dp)) }

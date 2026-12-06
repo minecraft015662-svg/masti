@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +51,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** Clickable that shrinks slightly while pressed and springs back (bouncy press feedback). */
@@ -66,17 +80,71 @@ fun Modifier.bounceClick(onClick: () -> Unit): Modifier = composed {
         .clickable(interactionSource = source, indication = LocalIndication.current, onClick = onClick)
 }
 
-/** List item entrance: fades in and slides up, staggered by the item's index. */
+/** List item entrance: fades in and slides up, staggered by the item's index. Plays once per item. */
 fun Modifier.entrance(index: Int = 0): Modifier = composed {
-    val progress = remember { Animatable(0f) }
+    val played = rememberSaveable { mutableStateOf(false) }
+    val progress = remember { Animatable(if (played.value) 1f else 0f) }
     LaunchedEffect(Unit) {
-        delay(index.coerceIn(0, 10) * 45L)
-        progress.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+        if (!played.value) {
+            delay(index.coerceIn(0, 8) * 40L)
+            progress.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+            played.value = true
+        }
     }
     this.graphicsLayer {
         alpha = progress.value
-        translationY = (1f - progress.value) * 36f
+        translationY = (1f - progress.value) * 28f
     }
+}
+
+/** Thin seek bar with a round thumb. Tap or drag to jump forward / back in the song. */
+@Composable
+fun SeekBar(progress: Float, enabled: Boolean, modifier: Modifier = Modifier, onSeek: (Float) -> Unit) {
+    var width by remember { mutableIntStateOf(1) }
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val shown = (drag ?: progress).coerceIn(0f, 1f)
+    val density = LocalDensity.current
+    val thumb = 14.dp
+    Box(
+        modifier.height(24.dp).fillMaxWidth()
+            .onSizeChanged { width = it.width.coerceAtLeast(1) }
+            .pointerInput(enabled) {
+                if (enabled) detectTapGestures { off -> onSeek((off.x / width).coerceIn(0f, 1f)) }
+            }
+            .pointerInput(enabled) {
+                if (enabled) detectHorizontalDragGestures(
+                    onDragStart = { off -> drag = (off.x / width).coerceIn(0f, 1f) },
+                    onDragEnd = { drag?.let(onSeek); drag = null },
+                    onDragCancel = { drag = null },
+                ) { change, amount ->
+                    change.consume()
+                    drag = ((drag ?: progress) + amount / width).coerceIn(0f, 1f)
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .22f)))
+        Box(Modifier.fillMaxWidth(shown).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Brush.horizontalGradient(listOf(Accent, Accent2))))
+        if (enabled) {
+            val half = with(density) { (thumb / 2).roundToPx() }
+            Box(
+                Modifier.offset { IntOffset((shown * width).roundToInt() - half, 0) }
+                    .size(thumb).clip(CircleShape).background(Color.White),
+            )
+        }
+    }
+}
+
+/** Gradient (blue to violet) primary button. */
+@Composable
+fun GradientButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        modifier.height(48.dp).clip(RoundedCornerShape(24.dp))
+            .background(if (enabled) Brush.horizontalGradient(listOf(Accent, Accent2)) else Brush.horizontalGradient(listOf(Color(0xFF3A3A3A), Color(0xFF3A3A3A))))
+            .then(if (enabled) Modifier.bounceClick(onClick) else Modifier)
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
 }
 
 /** Moving highlight used for loading placeholders. */

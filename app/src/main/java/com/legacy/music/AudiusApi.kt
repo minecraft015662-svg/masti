@@ -86,7 +86,22 @@ object AudiusApi {
         out.distinctBy { it.id }
     }
 
-    private suspend fun fetch(path: String, extra: Map<String, String>): List<Track> =
+    // Short memory cache: the same list is not downloaded again for 5 minutes (faster Home and Search)
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Track>>>()
+    private const val CACHE_MS = 5 * 60 * 1000L
+
+    private suspend fun fetch(path: String, extra: Map<String, String>): List<Track> {
+        val key = path + extra.toSortedMap().toString()
+        cache[key]?.let { (time, list) -> if (System.currentTimeMillis() - time < CACHE_MS && list.isNotEmpty()) return list }
+        val fresh = fetchNetwork(path, extra)
+        if (fresh.isNotEmpty()) {
+            if (cache.size > 60) cache.clear()
+            cache[key] = System.currentTimeMillis() to fresh
+        }
+        return fresh
+    }
+
+    private suspend fun fetchNetwork(path: String, extra: Map<String, String>): List<Track> =
         withContext(Dispatchers.IO) {
             var lastError: Exception? = null
 

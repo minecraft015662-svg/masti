@@ -5,6 +5,12 @@ import java.time.OffsetDateTime
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/**
+ * Same fixed Discord ID as in supabase/full_setup.sql. The app only uses it to SHOW the Owner panel when the
+ * profile can't be loaded; every owner action is still checked by the database (RLS), so it can't be faked.
+ */
+const val OWNER_DISCORD_ID = "1538531002148986992"
+
 @Serializable
 data class Profile(
     val id: String,
@@ -15,7 +21,7 @@ data class Profile(
     val banned: Boolean = false,
     @SerialName("discord_id") val discordId: String? = null,
 ) {
-    val isOwner get() = role == "owner"
+    val isOwner get() = role == "owner" || discordId == OWNER_DISCORD_ID
     fun premiumInstant(): Instant? =
         premiumUntil?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
     val isPremium get() = isOwner || (premiumInstant()?.isAfter(Instant.now()) == true)
@@ -67,6 +73,8 @@ data class NewPlaylist(
     @SerialName("owner_name") val ownerName: String,
     val name: String,
     @SerialName("is_public") val isPublic: Boolean,
+    @SerialName("cover_url") val coverUrl: String = "",
+    @SerialName("bg_url") val bgUrl: String = "",
 )
 
 @Serializable

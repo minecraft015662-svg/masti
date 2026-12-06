@@ -194,6 +194,41 @@ drop policy if exists "pt delete" on playlist_tracks;
 create policy "pt delete" on playlist_tracks for delete
   using (exists (select 1 from playlists p where p.id = playlist_id and p.owner_id = auth.uid()));
 
+-- ---------- API permissions (GRANT) ----------
+-- New Supabase projects do NOT give the API roles access to your tables automatically.
+-- Without these lines the app shows "permission denied for table playlists" / "Couldn't load your profile".
+grant usage on schema public to anon, authenticated;
+
+grant select on app_config to anon, authenticated;
+grant update on app_config to authenticated;
+
+grant select, update on profiles to authenticated;
+grant select, insert, update, delete on playlists to authenticated;
+grant select, insert, delete on playlist_tracks to authenticated;
+
+grant execute on function is_owner() to anon, authenticated;
+grant execute on function is_premium(uuid) to anon, authenticated;
+grant execute on function ensure_profile() to authenticated;
+
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+alter default privileges in schema public grant execute on functions to anon, authenticated;
+
+-- ---------- Storage: playlist cover and background photos ----------
+-- Public bucket "covers". Every user can upload only into a folder named after their own user id.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('covers', 'covers', true, 8388608, array['image/jpeg','image/png','image/webp','image/gif'])
+on conflict (id) do update set public = true, file_size_limit = 8388608,
+  allowed_mime_types = array['image/jpeg','image/png','image/webp','image/gif'];
+
+drop policy if exists "covers read" on storage.objects;
+create policy "covers read" on storage.objects for select using (bucket_id = 'covers');
+drop policy if exists "covers upload" on storage.objects;
+create policy "covers upload" on storage.objects for insert to authenticated
+  with check (bucket_id = 'covers' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "covers delete" on storage.objects;
+create policy "covers delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'covers' and (storage.foldername(name))[1] = auth.uid()::text);
+
 -- ---------- Repair existing data ----------
 -- 1) Create missing profiles for everyone who already logged in.
 insert into profiles (id, discord_name, avatar_url, discord_id, role)

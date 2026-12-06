@@ -4,9 +4,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -33,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private fun greeting(name: String?): String {
@@ -47,6 +53,18 @@ private fun TrackTile(t: Track, onClick: () -> Unit) {
         Cover(t.localImage ?: t.image, 120)
         Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
         Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun QuickTile(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(52.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+            .bounceClick(onClick).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = Accent)
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
     }
 }
 
@@ -88,13 +106,34 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val featured = pubs.firstOrNull { it.official }
 
     LazyColumn(Modifier.fillMaxSize()) {
-        item { Text(greeting(me?.discordName), fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp).entrance(0)) }
+        item {
+            Row(Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp).entrance(0), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(me?.avatarUrl, 40, me?.isPremium == true)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(greeting(null), color = Muted, fontSize = 13.sp)
+                    NameWithBadge(me?.discordName ?: "", me?.isOwner == true, 20)
+                }
+            }
+        }
         if (cfg.announcement.isNotBlank()) item {
             Card(Modifier.padding(16.dp, 8.dp).fillMaxWidth().entrance(1), colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f))) {
                 Text(cfg.announcement, Modifier.padding(16.dp))
             }
         }
         if (featured != null) item { Box(Modifier.entrance(1)) { FeaturedBanner(featured) { open(Overlay.Pl(featured)) } } }
+        item {
+            Column(Modifier.padding(16.dp, 4.dp).entrance(1), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickTile(Icons.Default.Favorite, "Liked songs", Modifier.weight(1f)) { open(Overlay.Liked) }
+                    QuickTile(Icons.Default.Download, "Downloads", Modifier.weight(1f)) { open(Overlay.Downloads) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickTile(Icons.Default.Shuffle, "Shuffle all", Modifier.weight(1f)) { vm.shufflePlay(tracks.ifEmpty { hits }) }
+                    QuickTile(Icons.Default.Whatshot, "Top hits", Modifier.weight(1f)) { if (hits.isNotEmpty()) vm.play(hits, 0) }
+                }
+            }
+        }
         item {
             Row(
                 Modifier.padding(16.dp, 4.dp).fillMaxWidth().entrance(2).clip(RoundedCornerShape(14.dp))
@@ -164,26 +203,75 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     }
 }
 
+private data class Genre(val name: String, val a: Color, val b: Color)
+
+private val genres = listOf(
+    Genre("Punjabi", Color(0xFFE8590C), Color(0xFFFFA94D)),
+    Genre("Hindi", Color(0xFF7048E8), Color(0xFFB197FC)),
+    Genre("Bollywood", Color(0xFFD6336C), Color(0xFFFF8787)),
+    Genre("Desi hip hop", Color(0xFF212529), Color(0xFF6C757D)),
+    Genre("Bhojpuri", Color(0xFF2B8A3E), Color(0xFF8CE99A)),
+    Genre("Tamil", Color(0xFF1864AB), Color(0xFF74C0FC)),
+    Genre("Telugu", Color(0xFF0B7285), Color(0xFF66D9E8)),
+    Genre("Old Hindi", Color(0xFF8D6E63), Color(0xFFD7B899)),
+    Genre("Lofi", Color(0xFF3B5BDB), Color(0xFF9775FA)),
+    Genre("Romantic", Color(0xFFC2255C), Color(0xFFFFC9C9)),
+    Genre("Sad songs", Color(0xFF364FC7), Color(0xFF495057)),
+    Genre("Party", Color(0xFFF03E3E), Color(0xFFFFD43B)),
+    Genre("Workout", Color(0xFFE67700), Color(0xFFFF6B6B)),
+    Genre("Devotional", Color(0xFFF59F00), Color(0xFFFFE066)),
+    Genre("Ghazal", Color(0xFF5F3DC4), Color(0xFF343A40)),
+    Genre("EDM", Color(0xFF9C36B5), Color(0xFF22B8CF)),
+)
+
+@Composable
+private fun GenreCard(g: Genre, index: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.entrance(index).height(84.dp).clip(RoundedCornerShape(14.dp))
+            .background(Brush.linearGradient(listOf(g.a, g.b))).bounceClick(onClick).padding(14.dp),
+    ) {
+        Text(g.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.align(Alignment.TopStart))
+        Icon(
+            Icons.Default.MusicNote, null, tint = Color.White.copy(alpha = .35f),
+            modifier = Modifier.align(Alignment.BottomEnd).size(38.dp),
+        )
+    }
+}
+
 @Composable
 fun SearchScreen(vm: AppViewModel) {
     val results by vm.results.collectAsState()
     val searching by vm.searching.collectAsState()
     val recent by vm.recent.collectAsState()
-    var q by remember { mutableStateOf("") }
-    val chips = listOf("Punjabi", "Hindi", "Bollywood", "Desi hip hop", "Bhojpuri", "Tamil", "Telugu", "Old Hindi", "Lofi Hindi")
+    val history by vm.searchHistory.collectAsState()
+    val explore by vm.explore.collectAsState()
+    val hits by vm.hits.collectAsState()
+    val home by vm.home.collectAsState()
+    var q by rememberSaveable { mutableStateOf("") }
+    val suggestions = explore.ifEmpty { hits }.ifEmpty { home }
+
+    LaunchedEffect(Unit) { vm.ensureExplore() }
+    // Live search: starts by itself shortly after you stop typing
+    LaunchedEffect(q) {
+        if (q.isBlank()) vm.clearResults()
+        else { delay(450); vm.search(q, save = false) }
+    }
+
     LazyColumn(Modifier.fillMaxSize()) {
+        item { Text("Search", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp).entrance(0)) }
         item {
             OutlinedTextField(
                 value = q, onValueChange = { q = it }, singleLine = true,
                 placeholder = { Text("Songs, artists...") },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = {
-                    AnimatedVisibility(q.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+                    AnimatedVisibility(q.isNotEmpty(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
                         IconButton({ q = "" }) { Icon(Icons.Default.Close, "Clear") }
                     }
                 },
+                shape = RoundedCornerShape(28.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { vm.search(q) }),
+                keyboardActions = KeyboardActions(onSearch = { vm.search(q, save = true) }),
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
             )
         }
@@ -192,17 +280,73 @@ fun SearchScreen(vm: AppViewModel) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
             }
         }
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(chips) { c -> AssistChip(onClick = { q = c; vm.search(c) }, label = { Text(c) }) }
+
+        if (q.isBlank()) {
+            // ----- Nothing typed yet: show songs and ways to browse -----
+            if (history.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp, 8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Recent searches", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        TextButton({ vm.clearHistory() }) { Text("Clear") }
+                    }
+                }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(history) { h ->
+                            AssistChip(
+                                onClick = { q = h; vm.search(h, save = true) },
+                                label = { Text(h) },
+                                leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(16.dp)) },
+                            )
+                        }
+                    }
+                }
             }
+            if (suggestions.isNotEmpty()) {
+                item { SectionTitle("Trending now") }
+                itemsIndexed(suggestions.take(10)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(suggestions.take(10), i) } }
+            } else item { Column { repeat(4) { SkeletonRow() } } }
+
+            item { SectionTitle("Browse all") }
+            items(genres.chunked(2)) { pair ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { g ->
+                        GenreCard(g, genres.indexOf(g) / 2, Modifier.weight(1f)) { q = g.name; vm.search(g.name, save = true) }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            if (recent.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Recently played", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        TextButton({ vm.clearRecent() }) { Text("Clear") }
+                    }
+                }
+                itemsIndexed(recent.take(8)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(recent, i) } }
+            }
+        } else {
+            // ----- Results -----
+            if (searching && results.isEmpty()) items(5) { SkeletonRow() }
+            if (!searching && results.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.SearchOff, null, tint = Muted, modifier = Modifier.size(48.dp))
+                    Text("No songs found", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                    Text("Try another spelling, or search for the artist.", color = Muted, fontSize = 13.sp)
+                }
+            }
+            if (results.isNotEmpty()) {
+                item {
+                    Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${results.size} songs", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        FilledTonalButton({ vm.play(results, 0) }) { Icon(Icons.Default.PlayArrow, null); Text(" Play all") }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton({ vm.shufflePlay(results) }) { Icon(Icons.Default.Shuffle, null); Text(" Shuffle") }
+                    }
+                }
+            }
+            itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
         }
-        if (searching && results.isEmpty()) items(5) { SkeletonRow() }
-        if (results.isEmpty() && !searching && recent.isNotEmpty()) {
-            item { SectionTitle("Recently played") }
-            itemsIndexed(recent) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(recent, i) } }
-        }
-        itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
         item { MadeBy() }
     }
 }
@@ -228,7 +372,6 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val liked by vm.liked.collectAsState()
     val profile by vm.profile.collectAsState()
     val premium = profile?.isPremium == true
-    var create by remember { mutableStateOf(false) }
 
     // Always reload playlists when the Library opens
     LaunchedEffect(Unit) { vm.refreshPlaylists() }
@@ -237,7 +380,7 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         item {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Library", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                FilledTonalButton({ create = true }) { Icon(Icons.Default.Add, null); Text(" Playlist") }
+                FilledTonalButton({ open(Overlay.NewPlaylist) }) { Icon(Icons.Default.Add, null); Text(" Playlist") }
             }
         }
         if (!premium) item {
@@ -275,25 +418,6 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         item { MadeBy() }
     }
 
-    if (create) {
-        var name by remember { mutableStateOf("") }
-        var pub by remember { mutableStateOf(false) }
-        AlertDialog(
-            onDismissRequest = { create = false },
-            title = { Text("New playlist") },
-            text = {
-                Column {
-                    OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (premium) "Public" else "Public (Premium only)", Modifier.weight(1f))
-                        Switch(pub, { pub = it }, enabled = premium)
-                    }
-                }
-            },
-            confirmButton = { TextButton({ if (name.isNotBlank()) { vm.createPlaylist(name.trim(), pub); create = false } }) { Text("Create") } },
-            dismissButton = { TextButton({ create = false }) { Text("Cancel") } },
-        )
-    }
 }
 
 @Composable
@@ -304,6 +428,12 @@ fun TrackListScreen(vm: AppViewModel, title: String, list: List<Track>, onBack: 
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
         if (list.isEmpty()) Text("There's nothing here yet.", color = Muted, modifier = Modifier.padding(16.dp))
+        else Row(Modifier.padding(16.dp, 4.dp, 16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GradientButton("Play") { vm.play(list, 0) }
+            OutlinedButton({ vm.shufflePlay(list) }) { Icon(Icons.Default.Shuffle, null); Text(" Shuffle") }
+            Spacer(Modifier.weight(1f))
+            Text("${list.size} songs", color = Muted, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically))
+        }
         LazyColumn { itemsIndexed(list) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(list, i) } } }
     }
 }
@@ -356,8 +486,11 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                     Text(if (me?.isPremium == true) "Public playlist" else "Public (Premium only)", Modifier.weight(1f))
                     Switch(p.isPublic, { v -> p = p.copy(isPublic = v); vm.setPublic(p, v) }, enabled = me?.isPremium == true)
                 }
-                Button({ if (tracks.isNotEmpty()) vm.play(tracks, 0) }, Modifier.padding(horizontal = 16.dp), enabled = tracks.isNotEmpty()) {
-                    Icon(Icons.Default.PlayArrow, null); Text(" Play all")
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GradientButton("Play all", enabled = tracks.isNotEmpty()) { vm.play(tracks, 0) }
+                    OutlinedButton({ vm.shufflePlay(tracks) }, enabled = tracks.isNotEmpty()) {
+                        Icon(Icons.Default.Shuffle, null); Text(" Shuffle")
+                    }
                 }
                 when {
                     loading && tracks.isEmpty() -> Column { repeat(4) { SkeletonRow() } }
@@ -397,11 +530,10 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
             onDismissRequest = { edit = false },
             title = { Text("Edit playlist") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                    OutlinedTextField(cover, { cover = it }, label = { Text("Photo / GIF link") }, singleLine = true)
-                    OutlinedTextField(bg, { bg = it }, label = { Text("Background photo / GIF link") }, singleLine = true)
-                    Text("Paste a direct link (like .../abc.gif or .jpg). Leave a field empty to remove it.", color = Muted, fontSize = 12.sp)
+                    PhotoField("Cover photo", cover, false, vm) { cover = it }
+                    PhotoField("Background", bg, true, vm) { bg = it }
                 }
             },
             confirmButton = {
@@ -421,6 +553,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
 fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val me by vm.profile.collectAsState()
     val synced by vm.profileSynced.collectAsState()
+    val profileError by vm.profileError.collectAsState()
     val dls by vm.downloads.items.collectAsState()
     val liked by vm.liked.collectAsState()
     val plays by vm.plays.collectAsState()
@@ -432,19 +565,20 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 Card(colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f)), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Couldn't load your profile", fontWeight = FontWeight.Bold)
-                        Text("Run supabase/full_setup.sql in the Supabase SQL Editor, then tap Refresh below.", fontSize = 13.sp)
+                        Text("Run supabase/fix_permissions.sql (then supabase/full_setup.sql) in the Supabase SQL Editor, then tap Refresh below.", fontSize = 13.sp)
+                        if (profileError != null) Text(profileError!!, fontSize = 11.sp, color = Muted)
                     }
                 }
             }
         }
         item {
             Row(Modifier.entrance(0), verticalAlignment = Alignment.CenterVertically) {
-                Cover(p?.avatarUrl, 64)
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text(p?.discordName ?: "", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Avatar(p?.avatarUrl, 76, p?.isPremium == true)
+                Column(Modifier.padding(start = 16.dp)) {
+                    NameWithBadge(p?.discordName ?: "", p?.isOwner == true, 22)
                     Text(
                         when { p?.isOwner == true -> "Owner • Discord login"; p?.isPremium == true -> "Premium • Discord login"; else -> "Free • Discord login" },
-                        color = Muted, fontSize = 13.sp,
+                        color = if (p?.isPremium == true) PremiumGreen else Muted, fontSize = 13.sp,
                     )
                     if (p?.discordId != null) Text("Discord ID: ${p.discordId}", color = Muted, fontSize = 11.sp)
                 }
@@ -495,6 +629,15 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         if (p?.isOwner == true) item {
             Button({ open(Overlay.Owner) }, Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.AdminPanelSettings, null); Text("  Owner panel")
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(4)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Clean up", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    TextButton({ vm.clearHistory() }) { Icon(Icons.Default.History, null); Text("  Clear search history") }
+                    TextButton({ vm.clearRecent() }) { Icon(Icons.Default.Delete, null); Text("  Clear recently played") }
+                }
             }
         }
         item { OutlinedButton({ vm.refreshAll() }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Text("  Refresh") } }

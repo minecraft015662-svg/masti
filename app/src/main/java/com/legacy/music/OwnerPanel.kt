@@ -1,12 +1,17 @@
 package com.legacy.music
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,31 +40,67 @@ fun OwnerPanel(vm: AppViewModel, onBack: () -> Unit) {
 }
 
 @Composable
+private fun StatCard(label: String, value: Int, modifier: Modifier = Modifier, index: Int = 0) {
+    Column(
+        modifier.entrance(index).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(value.toString(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Accent)
+        Text(label, color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
 private fun UsersTab(vm: AppViewModel) {
     val users by vm.users.collectAsState()
     val me by vm.profile.collectAsState()
     var q by remember { mutableStateOf("") }
-    val shown = users.filter { (it.discordName ?: "").contains(q, ignoreCase = true) }
+    var filter by remember { mutableIntStateOf(0) }   // 0 All, 1 Premium, 2 Free, 3 Banned
+    val shown = users.filter { u ->
+        (u.discordName ?: "").contains(q, ignoreCase = true) && when (filter) {
+            1 -> u.isPremium; 2 -> !u.isPremium; 3 -> u.banned; else -> true
+        }
+    }
     Column(Modifier.fillMaxSize()) {
-        Text("${users.size} users • ${users.count { it.isPremium }} premium", color = Muted, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp))
-        OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Search user") }, modifier = Modifier.fillMaxWidth().padding(16.dp))
+        Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatCard("Users", users.size, Modifier.weight(1f), 0)
+            StatCard("Premium", users.count { it.isPremium }, Modifier.weight(1f), 1)
+            StatCard("Free", users.count { !it.isPremium }, Modifier.weight(1f), 2)
+            StatCard("Banned", users.count { it.banned }, Modifier.weight(1f), 3)
+        }
+        Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Search user") }, modifier = Modifier.weight(1f))
+            IconButton({ vm.loadUsers() }) { Icon(Icons.Default.Refresh, "Reload users") }
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf("All", "Premium", "Free", "Banned")) { label ->
+                val i = listOf("All", "Premium", "Free", "Banned").indexOf(label)
+                FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text(label) })
+            }
+        }
+        if (users.isEmpty()) Text(
+            "No users loaded. If you see \"permission denied\", run supabase/fix_permissions.sql in Supabase, then tap reload.",
+            color = Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp),
+        )
         LazyColumn {
             items(shown) { u ->
                 var menu by remember { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth().padding(16.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(u.avatarUrl, 44)
+                    Avatar(u.avatarUrl, 46, u.isPremium)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(u.discordName ?: u.id.take(8), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        NameWithBadge(u.discordName ?: u.id.take(8), u.isOwner, 16)
                         val tags = buildList {
                             if (u.isOwner) add("OWNER")
                             else if (u.isPremium) add("PREMIUM till ${u.premiumUntil?.take(10)}") else add("FREE")
                             if (u.banned) add("BANNED")
                         }
                         Text(tags.joinToString(" • "), color = Muted, fontSize = 12.sp)
+                        if (u.discordId != null) Text("ID ${u.discordId}", color = Muted, fontSize = 10.sp, maxLines = 1)
                     }
                     Box {
                         IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Actions") }
                         DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(text = { Text("Premium +7 days") }, onClick = { menu = false; vm.grantPremium(u, 7) })
                             DropdownMenuItem(text = { Text("Premium +30 days") }, onClick = { menu = false; vm.grantPremium(u, 30) })
                             DropdownMenuItem(text = { Text("Premium +1 year") }, onClick = { menu = false; vm.grantPremium(u, 365) })
                             DropdownMenuItem(text = { Text("Remove premium") }, onClick = { menu = false; vm.grantPremium(u, null) })

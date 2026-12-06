@@ -1,5 +1,6 @@
 package com.legacy.music
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -7,6 +8,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -28,6 +31,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -40,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,7 +55,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
 
-val Accent = Color(0xFF8B7BFF)
+val Accent = Color(0xFF4D8DFF)
+val Accent2 = Color(0xFF8B5CF6)
+val PremiumGreen = Color(0xFF3DDC84)
 val Muted = Color(0xFF9A9A9A)
 val DiscordBlue = Color(0xFF5865F2)
 val BlueTick = Color(0xFF1D9BF0)   // public playlist of the owner
@@ -61,6 +68,7 @@ sealed interface Overlay {
     data object Liked : Overlay
     data object Downloads : Overlay
     data object Owner : Overlay
+    data object NewPlaylist : Overlay
     data object Player : Overlay
 }
 
@@ -80,11 +88,11 @@ fun AppRoot(vm: AppViewModel) {
         )
         mode == 3 -> darkColorScheme(
             primary = Accent, background = Color.Black, surface = Color(0xFF0D0D0D),
-            surfaceVariant = Color(0xFF1E1E1E), onBackground = Color.White, onSurface = Color.White,
+            surfaceVariant = Color(0xFF1B1C22), onBackground = Color.White, onSurface = Color.White,
         )
         else -> darkColorScheme(
-            primary = Accent, background = Color(0xFF121212), surface = Color(0xFF1A1A1A),
-            surfaceVariant = Color(0xFF262626), onBackground = Color.White, onSurface = Color.White,
+            primary = Accent, background = Color(0xFF121212), surface = Color(0xFF181A20),
+            surfaceVariant = Color(0xFF23252D), onBackground = Color.White, onSurface = Color.White,
         )
     }
     val screen = when {
@@ -156,7 +164,8 @@ fun MainScreen(vm: AppViewModel) {
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.message.collect { snack.showSnackbar(it) } }
     // Keeps the progress bar of the mini player and the full player up to date
-    LaunchedEffect(Unit) { while (true) { vm.tick(); delay(500) } }
+    val hasSong by vm.nowPlaying.collectAsState()
+    LaunchedEffect(hasSong != null) { while (hasSong != null) { vm.tick(); delay(500) } }
     BackHandler(overlay != null) { overlay = null }
 
     Scaffold(
@@ -178,7 +187,19 @@ fun MainScreen(vm: AppViewModel) {
                             NavigationBarItem(
                                 selected = tab == i && overlay == null,
                                 onClick = { tab = i; overlay = null },
-                                icon = { Icon(ic, label) }, label = { Text(label) },
+                                icon = {
+                                    val sel = tab == i && overlay == null
+                                    val sc by animateFloatAsState(
+                                        if (sel) 1.25f else 1f,
+                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                                        label = "navIcon",
+                                    )
+                                    Icon(ic, label, Modifier.graphicsLayer { scaleX = sc; scaleY = sc })
+                                },
+                                label = { Text(label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    indicatorColor = Accent.copy(alpha = .22f), selectedIconColor = Accent, selectedTextColor = Accent,
+                                ),
                             )
                         }
                     }
@@ -225,6 +246,7 @@ fun MainScreen(vm: AppViewModel) {
                         TrackListScreen(vm, "Downloads", d) { overlay = null }
                     }
                     Overlay.Owner -> OwnerPanel(vm) { overlay = null }
+                    Overlay.NewPlaylist -> NewPlaylistScreen(vm) { overlay = null }
                     Overlay.Player -> PlayerScreen(vm, { overlay = null }) { overlay = Overlay.Pl(it) }
                     null -> when (key.tab) {
                         0 -> HomeScreen(vm) { overlay = it }
@@ -251,13 +273,10 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
     ) {
         val n = now ?: return@AnimatedVisibility
         val isLiked = liked.any { it.id == n.id }
-        val progress by animateFloatAsState(
-            targetValue = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-            animationSpec = tween(450), label = "miniProgress",
-        )
+        val progress = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                .clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
                 .clickable(onClick = onOpen),
         ) {
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -284,27 +303,55 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
                 }
                 IconButton({ vm.next() }) { Icon(Icons.Default.SkipNext, "Next") }
             }
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = Accent, trackColor = Color.Transparent,
-            )
+            SeekBar(progress, enabled = dur > 0, modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 4.dp)) { vm.seekTo((it * dur).toLong()) }
         }
     }
 }
 
 @Composable
-private fun rememberImageRequest(url: String?): ImageRequest {
+private fun rememberImageRequest(url: String?, sizeDp: Int = 0): ImageRequest {
     val ctx = LocalContext.current
-    return remember(url) { ImageRequest.Builder(ctx).data(url?.takeIf { it.isNotBlank() }).crossfade(350).build() }
+    val px = with(LocalDensity.current) { sizeDp.dp.roundToPx() }
+    return remember(url, px) {
+        ImageRequest.Builder(ctx).data(url?.takeIf { it.isNotBlank() }).crossfade(250)
+            .apply { if (px > 0) size(px) }.build()
+    }
 }
 
 @Composable
 fun Cover(url: String?, size: Int) {
     AsyncImage(
-        model = rememberImageRequest(url), contentDescription = null, contentScale = ContentScale.Crop,
-        modifier = Modifier.size(size.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        model = rememberImageRequest(url, size), contentDescription = null, contentScale = ContentScale.Crop,
+        modifier = Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
     )
+}
+
+/** Profile photo. Premium users get a green ring around it. */
+@Composable
+fun Avatar(url: String?, size: Int, premium: Boolean) {
+    val ring = if (premium) 3 else 0
+    Box(
+        Modifier.size(size.dp).clip(CircleShape)
+            .then(if (premium) Modifier.background(PremiumGreen) else Modifier)
+            .padding(ring.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        AsyncImage(
+            model = rememberImageRequest(url, size), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** Display name followed by the blue tick when the person is the owner. */
+@Composable
+fun NameWithBadge(name: String, owner: Boolean, fontSize: Int = 16, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(name, fontSize = fontSize.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (owner) {
+            Spacer(Modifier.width(5.dp))
+            Icon(Icons.Default.Verified, "Owner", tint = BlueTick, modifier = Modifier.size((fontSize + 2).dp))
+        }
+    }
 }
 
 /** Playlist cover (GIFs work too). Shows an icon when there is no cover. */
@@ -316,7 +363,7 @@ fun PlaylistCover(p: Playlist, size: Int) {
     ) {
         if (p.coverUrl.isNotBlank()) {
             AsyncImage(
-                model = rememberImageRequest(p.coverUrl), contentDescription = null, contentScale = ContentScale.Crop,
+                model = rememberImageRequest(p.coverUrl, size), contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -367,6 +414,7 @@ fun TrackRow(
     val busy by vm.downloading.collectAsState()
     val likedList by vm.liked.collectAsState()
     val now by vm.nowPlaying.collectAsState()
+    val ctx = LocalContext.current
     val isDl = dl.any { it.id == t.id }
     val isLiked = likedList.any { it.id == t.id }
     val isCurrent = now?.id == t.id
@@ -388,11 +436,22 @@ fun TrackRow(
             EqBars(now?.isPlaying == true, Modifier.padding(end = 8.dp))
         }
         if (t.id in busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        else LikeButton(isLiked, size = 20) { vm.toggleLike(t) }
         Box {
             IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { Text(if (isLiked) "Unlike" else "Like") }, onClick = { menu = false; vm.toggleLike(t) })
+                DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; vm.playNext(t) })
+                DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; vm.addToQueue(t) })
                 DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
+                DropdownMenuItem(text = { Text("Share") }, onClick = {
+                    menu = false
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "${t.title} - ${t.artist} (Nova Music)")
+                    }
+                    ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                })
                 DropdownMenuItem(
                     text = { Text(if (isDl) "Remove download" else if (vm.isPremium) "Download" else "Download (Premium)") },
                     onClick = { menu = false; if (isDl) vm.removeDownload(t) else vm.download(t) },

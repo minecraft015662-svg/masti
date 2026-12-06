@@ -3,6 +3,8 @@ package com.legacy.music
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,8 +21,12 @@ import io.github.jan.supabase.auth.user.UserInfo
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.storage.storage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -70,10 +76,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val speed = MutableStateFlow(1f)
     val sleepMinutes = MutableStateFlow(0)
+    val explore = MutableStateFlow<List<Track>>(emptyList())
+    val searchHistory = MutableStateFlow<List<String>>(emptyList())
+    val profileError = MutableStateFlow<String?>(null)
+    val lyrics = MutableStateFlow<Lyrics?>(null)
+    val lyricsLoading = MutableStateFlow(false)
     val queueList = MutableStateFlow<List<Track>>(emptyList())
     val queueIndex = MutableStateFlow(0)
     private var sleepJob: Job? = null
     private var refreshJob: Job? = null
+    private var searchJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var lastQuery: String = ""
     private var queue: List<Track> = emptyList()
     private var lastId: String? = null
 
@@ -92,7 +106,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         recent.value = loadList("recent")
+        // Show the last feed instantly while the new one loads
+        home.value = loadList("home_cache")
+        homeLoading.value = home.value.isEmpty()
         liked.value = loadList("liked")
+        searchHistory.value = prefs.getString("search_history", "")!!.split("\n").filter { it.isNotBlank() }
         connectPlayer()
         // Offline start: use the cached profile (the premium expiry check also works offline)
         prefs.getString("profile", null)?.let {
@@ -132,7 +150,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshJob = viewModelScope.launch {
             loadProfile(); loadConfig()
             // Music and playlists load in parallel so one slow request doesn't block the rest
-            val music = launch { loadHome(); loadHits() }
+            val music = launch { loadHome(); loadHits(); loadExplore() }
             val lists = launch { loadPlaylists(); loadPublic() }
             music.join(); lists.join()
         }
@@ -153,6 +171,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             discordName = s("full_name") ?: s("name") ?: "User",
             avatarUrl = s("avatar_url"),
             discordId = s("provider_id") ?: s("sub"),
+            // Only for showing the Owner panel: the database still checks every owner action.
+            role = if ((s("provider_id") ?: s("sub")) == OWNER_DISCORD_ID) "owner" else "user",
         )
     }
 
@@ -174,14 +194,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (p != null) {
             profile.value = p
             profileSynced.value = true
+            profileError.value = null
             prefs.edit().putString("profile", json.encodeToString(p)).apply()
             if (p.banned) { toast("This account has been banned."); logout() }
         } else {
             profileSynced.value = false
             // Keep the app usable: use the cached profile, or build one from the login data
             if (profile.value == null) profile.value = fallbackProfile(user)
-            val why = r.exceptionOrNull()?.message?.take(80)
-            toast("Couldn't load your profile from the server. Run supabase/full_setup.sql in Supabase, then tap Refresh.${if (why != null) " ($why)" else ""}")
+            val why = r.exceptionOrNull()?.message
+            profileError.value = why?.take(160)
+            val denied = why?.contains("permission denied", ignoreCase = true) == true
+            toast(
+                if (denied) "Supabase permission missing. Run supabase/fix_permissions.sql in the SQL Editor, then tap Refresh."
+                else "Couldn't load your profile from the server. Run supabase/full_setup.sql, then tap Refresh."
+            )
         }
     }
 
@@ -195,8 +221,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun loadHome() {
         homeLoading.value = true
         runCatching { AudiusApi.india().ifEmpty { AudiusApi.trending() } }
-            .onSuccess { home.value = it }
-            .onFailure { toast("Couldn't load songs. Check your internet connection.") }
+            .onSuccess { home.value = it; saveList("home_cache", it) }
+            .onFailure { if (home.value.isEmpty()) toast("Couldn't load songs. Check your internet connection.") }
         homeLoading.value = false
     }
 
@@ -204,18 +230,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { AudiusApi.trending("month") }.onSuccess { hits.value = it }
     }
 
-    fun retryHome() = viewModelScope.launch { loadHome(); loadHits() }
+    fun retryHome() = viewModelScope.launch { loadHome(); loadHits(); loadExplore() }
 
-    fun search(q: String) = viewModelScope.launch {
-        if (q.isBlank()) return@launch
-        searching.value = true
-        runCatching { AudiusApi.search(q.trim()) }
-            .onSuccess {
-                results.value = it
-                if (it.isEmpty()) toast("No songs found for \"${q.trim()}\".")
-            }
-            .onFailure { toast("Search failed. Check your internet connection.") }
+    /** Songs shown on the Search tab before the user types anything. */
+    suspend fun loadExplore() {
+        if (explore.value.isNotEmpty()) return
+        runCatching { AudiusApi.trending("week") }.onSuccess { explore.value = it }
+    }
+
+    fun ensureExplore() = viewModelScope.launch { loadExplore() }
+
+    fun clearResults() {
+        searchJob?.cancel()
+        results.value = emptyList()
         searching.value = false
+        lastQuery = ""
+    }
+
+    private fun addHistory(q: String) {
+        searchHistory.value = (listOf(q) + searchHistory.value.filter { !it.equals(q, true) }).take(12)
+        prefs.edit().putString("search_history", searchHistory.value.joinToString("\n")).apply()
+    }
+
+    fun clearHistory() {
+        searchHistory.value = emptyList()
+        prefs.edit().remove("search_history").apply()
+    }
+
+    fun clearRecent() { recent.value = emptyList(); saveList("recent", emptyList()) }
+
+    /** save = true when the user pressed search / tapped a chip (typing alone doesn't fill the history). */
+    fun search(q: String, save: Boolean = true) {
+        val query = q.trim()
+        if (query.isBlank()) return
+        if (save) addHistory(query)
+        if (query == lastQuery && results.value.isNotEmpty()) return
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            searching.value = true
+            val r = runCatching { AudiusApi.search(query) }
+            // A newer search replaced this one: let it handle the results and the loading bar
+            if (!isActive) return@launch
+            r.onSuccess {
+                lastQuery = query
+                results.value = it
+                if (it.isEmpty()) toast("No songs found for \"$query\".")
+            }.onFailure { toast("Search failed. Check your internet connection.") }
+            searching.value = false
+        }
     }
 
     // ---------- Player ----------
@@ -359,6 +421,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         AudiusApi.search(artist.trim()).filter { it.id != excludeId }.distinctBy { it.id }.take(10)
     }.getOrDefault(emptyList())
 
+    /** Plays the song right after the current one. */
+    fun playNext(t: Track) {
+        val c = controller ?: return toast("The player isn't ready yet. Try again in a moment.")
+        if (c.mediaItemCount == 0) return play(listOf(t), 0)
+        val at = (c.currentMediaItemIndex + 1).coerceIn(0, c.mediaItemCount)
+        c.addMediaItem(at, resolve(t).toItem())
+        queue = queue.toMutableList().apply { add(at.coerceAtMost(size), t) }
+        queueList.value = queue
+        toast("Playing next: ${t.title}")
+    }
+
+    /** Adds the song to the end of the queue. */
+    fun addToQueue(t: Track) {
+        val c = controller ?: return toast("The player isn't ready yet. Try again in a moment.")
+        if (c.mediaItemCount == 0) return play(listOf(t), 0)
+        c.addMediaItem(resolve(t).toItem())
+        queue = queue + t
+        queueList.value = queue
+        toast("Added to queue: ${t.title}")
+    }
+
+    fun shufflePlay(list: List<Track>) { if (list.isNotEmpty()) play(list.shuffled(), 0) }
+
+    fun removeFromQueue(index: Int) {
+        val c = controller ?: return
+        if (index <= c.currentMediaItemIndex || index >= c.mediaItemCount) return
+        c.removeMediaItem(index)
+        queue = queue.toMutableList().apply { if (index in indices) removeAt(index) }
+        queueList.value = queue
+    }
+
+    fun loadLyrics(title: String, artist: String) {
+        lyricsJob?.cancel()
+        lyrics.value = null
+        if (title.isBlank()) return
+        lyricsJob = viewModelScope.launch {
+            lyricsLoading.value = true
+            lyrics.value = LyricsApi.get(title, artist)
+            lyricsLoading.value = false
+        }
+    }
+
     fun togglePlay() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNext() }
     fun prev() { controller?.seekToPrevious() }
@@ -419,13 +523,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { toast(it.message?.take(120) ?: "Something went wrong.") }
     }
 
-    fun createPlaylist(name: String, wantPublic: Boolean) = viewModelScope.launch {
-        val uid = currentUserId() ?: return@launch toast("Please log in again.")
+    /** Uploads a cover / background photo (GIFs stay animated) and returns its public link. */
+    suspend fun uploadImage(uri: Uri): String? = withContext(Dispatchers.IO) {
+        val uid = currentUserId() ?: run { toast("Please log in again."); return@withContext null }
+        runCatching {
+            val resolver = ctx.contentResolver
+            val mime = resolver.getType(uri) ?: "image/jpeg"
+            val raw = resolver.openInputStream(uri)!!.use { it.readBytes() }
+            val isGif = mime == "image/gif"
+            if (isGif && raw.size > 8 * 1024 * 1024) error("That GIF is bigger than 8 MB.")
+            val (bytes, ext) = if (isGif) raw to "gif" else {
+                // Shrink big photos so they upload and load fast
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
+                val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?: error("That file isn't a picture.")
+                val out = java.io.ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                out.toByteArray() to "jpg"
+            }
+            val path = "$uid/${java.util.UUID.randomUUID()}.$ext"
+            val bucket = Supa.client.storage.from("covers")
+            bucket.upload(path, bytes)
+            bucket.publicUrl(path)
+        }.onFailure { toast("Upload failed: ${it.message?.take(100)}") }.getOrNull()
+    }
+
+    suspend fun createPlaylist(name: String, wantPublic: Boolean, cover: String = "", bg: String = ""): Boolean {
+        val uid = currentUserId() ?: run { toast("Please log in again."); return false }
         val owner = profile.value?.discordName ?: ""
         val makePublic = wantPublic && isPremium
 
         suspend fun insert() = runCatching {
-            Supa.client.from("playlists").insert(NewPlaylist(uid, owner, name, makePublic))
+            Supa.client.from("playlists").insert(NewPlaylist(uid, owner, name, makePublic, cover, bg))
         }
 
         var r = insert()
@@ -436,6 +568,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         r.onSuccess { toast("Playlist created"); loadPlaylists(); loadPublic() }
             .onFailure { toast(it.message?.take(140) ?: "Couldn't create the playlist.") }
+        return r.isSuccess
     }
 
     fun setPublic(pl: Playlist, v: Boolean) = viewModelScope.launch {

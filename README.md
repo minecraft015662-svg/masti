@@ -6,6 +6,13 @@
 - Premium: download songs and listen offline, public playlists
 - Free: streaming and 1 private playlist (the owner can change the limit)
 - Owner panel: give or remove premium, ban/unban users, maintenance mode, announcement, downloads on/off, free playlist limit, Official playlist tick
+- Search: shows trending songs, genre cards and your recent searches before you type; live search while typing; Play all / Shuffle
+- Player: synced lyrics (lrclib.net, no key) that follow the song, Play next / Add to queue, remove songs from the queue, glowing album art
+- Owner panel: user stats, filters (All / Premium / Free / Banned), Premium +7 days / +30 days / +1 year
+- New playlist screen with name, cover photo and background photo upload (photos are stored in the Supabase `covers` bucket, created by `full_setup.sql`)
+- Profile badges: the owner gets a blue tick, Premium users get a green ring around their profile photo
+- Seek bar in the mini player and full player: tap or drag to go forward / back in the song
+- Faster: heard songs are cached on the device (300 MB), the Home feed opens instantly from the last visit, images are decoded at the size they are shown
 - Smooth animations: animated screen transitions, bouncy press feedback, staggered list entrances, loading skeletons, equalizer bars on the playing song, animated mini player and full player
 
 ## Setup (10 minutes)
@@ -24,6 +31,10 @@
 8. In Supabase > Authentication > Providers, disable the Email provider so only Discord login is possible.
 
 ## Troubleshooting
+- **"permission denied for table playlists (Grant the required privileges...)"**: new Supabase projects don't give the
+  API roles access to your tables. Run `supabase/fix_permissions.sql` (or the updated `supabase/full_setup.sql`, which now
+  contains the same GRANT lines) in the SQL Editor, then open the You tab and tap Refresh. This also fixes
+  "Couldn't load your profile" and the missing Owner panel.
 - **"Couldn't load your profile"**: run `supabase/full_setup.sql` again, open the You tab and tap Refresh.
 - **Playlists are empty or can't be created**: same fix. The script creates your missing profile row,
   which playlists depend on.
