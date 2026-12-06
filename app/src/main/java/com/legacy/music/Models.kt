@@ -13,6 +13,7 @@ data class Profile(
     val role: String = "user",
     @SerialName("premium_until") val premiumUntil: String? = null,
     val banned: Boolean = false,
+    @SerialName("discord_id") val discordId: String? = null,
 ) {
     val isOwner get() = role == "owner"
     fun premiumInstant(): Instant? =

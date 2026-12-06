@@ -15,6 +15,9 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.Discord
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -38,6 +41,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val config = MutableStateFlow(AppConfig())
     val home = MutableStateFlow<List<Track>>(emptyList())
     val results = MutableStateFlow<List<Track>>(emptyList())
+    val hits = MutableStateFlow<List<Track>>(emptyList())
     val myPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
     val publicPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
     val users = MutableStateFlow<List<Profile>>(emptyList())
@@ -48,6 +52,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val liked = MutableStateFlow<List<Track>>(emptyList())
     val theme = MutableStateFlow(prefs.getInt("theme", 0))   // 0 Auto, 1 Dark, 2 White, 3 AMOLED
     val plays = MutableStateFlow(prefs.getInt("plays", 0))
+    val position = MutableStateFlow(0L)
+    val duration = MutableStateFlow(0L)
+    val shuffleOn = MutableStateFlow(false)
+    val repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
+    val speed = MutableStateFlow(1f)
+    val sleepMinutes = MutableStateFlow(0)
+    val queueList = MutableStateFlow<List<Track>>(emptyList())
+    val queueIndex = MutableStateFlow(0)
+    private var sleepJob: Job? = null
     private var queue: List<Track> = emptyList()
     private var lastId: String? = null
 
@@ -98,7 +111,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshAll() = viewModelScope.launch {
-        loadProfile(); loadConfig(); loadHome(); loadPlaylists(); loadPublic()
+        loadProfile(); loadConfig(); loadHome(); loadHits(); loadPlaylists(); loadPublic()
     }
 
     private suspend fun loadProfile() {
@@ -109,6 +122,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             profile.value = it
             prefs.edit().putString("profile", json.encodeToString(it)).apply()
             if (it.banned) { toast("Account banned"); logout() }
+        }.onFailure {
+            toast("Profile nahi mili. Supabase me fix_profile.sql chalao.")
         }
     }
 
@@ -120,14 +135,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Music ----------
     suspend fun loadHome() {
-        runCatching { JamendoApi.popular() }.onSuccess { home.value = it }
+        runCatching { JamendoApi.india().ifEmpty { JamendoApi.popular() } }.onSuccess { home.value = it }
             .onFailure { toast("Internet check karo") }
+    }
+
+    suspend fun loadHits() {
+        runCatching { ItunesApi.search("bollywood hits", 15) + ItunesApi.search("punjabi hits", 15) }
+            .onSuccess { hits.value = it }
     }
 
     fun search(q: String) = viewModelScope.launch {
         if (q.isBlank()) return@launch
-        runCatching { JamendoApi.search(q) }.onSuccess { results.value = it }
-            .onFailure { toast("Search fail: ${it.message}") }
+        val a = async { runCatching { JamendoApi.search(q) } }
+        val b = async { runCatching { ItunesApi.search(q) } }
+        val ra = a.await()
+        val rb = b.await()
+        val merged = rb.getOrDefault(emptyList()) + ra.getOrDefault(emptyList())
+        if (merged.isEmpty()) toast("Kuch nahi mila ya internet check karo") else results.value = merged
     }
 
     // ---------- Player ----------
@@ -143,6 +167,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun sync(p: Player) {
         val m = p.currentMediaItem?.mediaMetadata
         val id = p.currentMediaItem?.mediaId
+        queueIndex.value = p.currentMediaItemIndex
         nowPlaying.value = m?.let {
             Now(id ?: "", it.title?.toString() ?: "", it.artist?.toString() ?: "", it.artworkUri?.toString() ?: "", p.isPlaying)
         }
@@ -196,9 +221,69 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun play(list: List<Track>, index: Int) {
         val c = controller ?: return toast("Player ready nahi hai")
         queue = list
+        queueList.value = list
         c.setMediaItems(list.map { resolve(it).toItem() }, index, 0L)
         c.prepare(); c.play()
     }
+
+    // ---------- Full player controls ----------
+    fun tick() {
+        val c = controller ?: return
+        position.value = c.currentPosition.coerceAtLeast(0L)
+        duration.value = c.duration.takeIf { it > 0 } ?: 0L
+        queueIndex.value = c.currentMediaItemIndex
+    }
+
+    fun seekTo(ms: Long) { controller?.seekTo(ms) }
+    fun skipTo(index: Int) { controller?.let { it.seekToDefaultPosition(index); it.play() } }
+
+    fun toggleShuffle() {
+        val c = controller ?: return
+        c.shuffleModeEnabled = !c.shuffleModeEnabled
+        shuffleOn.value = c.shuffleModeEnabled
+    }
+
+    fun cycleRepeat() {
+        val c = controller ?: return
+        val m = when (c.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        c.repeatMode = m
+        repeatMode.value = m
+    }
+
+    fun cycleSpeed() {
+        val c = controller ?: return
+        val steps = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)
+        val next = steps[(steps.indexOf(speed.value) + 1).mod(steps.size)]
+        c.setPlaybackSpeed(next)
+        speed.value = next
+    }
+
+    fun setSleep(minutes: Int) {
+        sleepJob?.cancel()
+        sleepMinutes.value = minutes
+        if (minutes > 0) sleepJob = viewModelScope.launch {
+            delay(minutes * 60_000L)
+            controller?.pause()
+            sleepMinutes.value = 0
+            toast("Sleep timer: music band ho gaya")
+        }
+    }
+
+    fun currentTrack(): Track? {
+        val id = nowPlaying.value?.id ?: return null
+        return queue.find { it.id == id } ?: liked.value.find { it.id == id } ?: recent.value.find { it.id == id }
+    }
+
+    /** "You might also like": usi artist ke aur gaane. */
+    suspend fun related(artist: String, excludeId: String): List<Track> = runCatching {
+        val name = artist.substringBefore(" •").trim()
+        (ItunesApi.search(name, 8) + JamendoApi.search(name))
+            .filter { it.id != excludeId }.distinctBy { it.id }.take(10)
+    }.getOrDefault(emptyList())
 
     fun togglePlay() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNext() }

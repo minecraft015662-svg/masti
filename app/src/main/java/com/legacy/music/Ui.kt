@@ -35,6 +35,7 @@ sealed interface Overlay {
     data object Liked : Overlay
     data object Downloads : Overlay
     data object Owner : Overlay
+    data object Player : Overlay
 }
 
 @Composable
@@ -114,8 +115,8 @@ fun MainScreen(vm: AppViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            Column {
-                MiniPlayer(vm)
+            if (overlay != Overlay.Player) Column {
+                MiniPlayer(vm) { overlay = Overlay.Player }
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     listOf(
                         Icons.Default.Home to "Home", Icons.Default.Search to "Search",
@@ -143,6 +144,7 @@ fun MainScreen(vm: AppViewModel) {
                     TrackListScreen(vm, "Downloads", d) { overlay = null }
                 }
                 Overlay.Owner -> OwnerPanel(vm) { overlay = null }
+                Overlay.Player -> PlayerScreen(vm, { overlay = null }) { overlay = Overlay.Pl(it) }
                 null -> when (tab) {
                     0 -> HomeScreen(vm) { overlay = it }
                     1 -> SearchScreen(vm)
@@ -155,14 +157,15 @@ fun MainScreen(vm: AppViewModel) {
 }
 
 @Composable
-fun MiniPlayer(vm: AppViewModel) {
+fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
     val now by vm.nowPlaying.collectAsState()
     val liked by vm.liked.collectAsState()
     val n = now ?: return
     val isLiked = liked.any { it.id == n.id }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp),
+            .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = onOpen).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(n.image, 44)

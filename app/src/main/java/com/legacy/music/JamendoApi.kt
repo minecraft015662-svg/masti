@@ -1,6 +1,9 @@
 package com.legacy.music
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -43,6 +46,24 @@ object JamendoApi {
     private const val APP = "NovaMusic"
 
     suspend fun popular(): List<Track> = fetch("tracks/trending", mapOf("time" to "week"))
+
+    /** India feed: Hindi, Punjabi, Bollywood, Desi hip hop... sab ka mix. */
+    suspend fun india(): List<Track> = coroutineScope {
+        val queries = listOf("hindi", "punjabi", "bollywood", "desi hip hop", "bhojpuri", "tamil", "telugu")
+        val lists = queries.map { q ->
+            async {
+                runCatching { fetch("tracks/search", mapOf("query" to q, "sort_method" to "popular")) }
+                    .getOrDefault(emptyList())
+            }
+        }.awaitAll()
+        val out = ArrayList<Track>()
+        var i = 0
+        while (out.size < 40 && lists.any { i < it.size }) {
+            lists.forEach { l -> l.getOrNull(i)?.let { out.add(it) } }
+            i++
+        }
+        out.distinctBy { it.id }
+    }
     suspend fun search(q: String): List<Track> = fetch("tracks/search", mapOf("query" to q))
 
     private suspend fun fetch(path: String, extra: Map<String, String>): List<Track> =

@@ -75,6 +75,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val pubs by vm.publicPlaylists.collectAsState()
     val mine by vm.myPlaylists.collectAsState()
     val recent by vm.recent.collectAsState()
+    val hits by vm.hits.collectAsState()
     val liked by vm.liked.collectAsState()
     val me by vm.profile.collectAsState()
     val cfg by vm.config.collectAsState()
@@ -109,6 +110,14 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 }
             }
         }
+        if (hits.isNotEmpty()) {
+            item { SectionTitle("India hits (30 sec preview)") }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    itemsIndexed(hits) { i, t -> TrackTile(t) { vm.play(hits, i) } }
+                }
+            }
+        }
         if (mine.isNotEmpty()) {
             item { SectionTitle("Your playlists") }
             item {
@@ -133,7 +142,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 }
             }
         }
-        item { SectionTitle("Trending this week") }
+        item { SectionTitle("Trending in India") }
         itemsIndexed(tracks) { i, t -> TrackRow(vm, t) { vm.play(tracks, i) } }
         item { MadeBy() }
     }
@@ -144,7 +153,7 @@ fun SearchScreen(vm: AppViewModel) {
     val results by vm.results.collectAsState()
     val recent by vm.recent.collectAsState()
     var q by remember { mutableStateOf("") }
-    val chips = listOf("Punjabi", "Hindi", "English", "Old songs", "Lofi")
+    val chips = listOf("Punjabi", "Hindi", "Bollywood", "Desi hip hop", "Bhojpuri", "Tamil", "Telugu", "Old Hindi", "Lofi Hindi")
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             OutlinedTextField(
@@ -344,6 +353,14 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val theme by vm.theme.collectAsState()
     val p = me
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (p == null) item {
+            Card(colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f)), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Profile load nahi hui", fontWeight = FontWeight.Bold)
+                    Text("Supabase SQL Editor me fix_profile.sql chalao, phir neeche Refresh dabao.", fontSize = 13.sp)
+                }
+            }
+        }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Cover(p?.avatarUrl, 64)
@@ -353,6 +370,7 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                         when { p?.isOwner == true -> "Owner • Discord login"; p?.isPremium == true -> "Premium • Discord login"; else -> "Free • Discord login" },
                         color = Muted, fontSize = 13.sp,
                     )
+                    if (p?.discordId != null) Text("Discord ID: ${p.discordId}", color = Muted, fontSize = 11.sp)
                 }
             }
         }
@@ -374,13 +392,15 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Look & feel", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Auto", "Dark", "White", "AMOLED").forEachIndexed { i, label ->
-                            FilterChip(
-                                selected = theme == i, onClick = { vm.setTheme(i) },
-                                label = { Text(label, maxLines = 1, fontSize = 12.sp) },
-                                modifier = Modifier.weight(1f),
-                            )
+                    listOf(listOf("Auto" to 0, "Dark" to 1), listOf("White" to 2, "AMOLED" to 3)).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { (label, mode) ->
+                                FilterChip(
+                                    selected = theme == mode, onClick = { vm.setTheme(mode) },
+                                    label = { Text(label, maxLines = 1) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
