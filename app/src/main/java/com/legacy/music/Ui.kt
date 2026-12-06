@@ -1,6 +1,28 @@
 package com.legacy.music
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,7 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -23,12 +47,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.delay
 
 val Accent = Color(0xFF8B7BFF)
 val Muted = Color(0xFF9A9A9A)
 val DiscordBlue = Color(0xFF5865F2)
-val BlueTick = Color(0xFF1D9BF0)   // owner ki public playlist
-val GoldTick = Color(0xFFFFC107)   // Official playlist (owner panel se)
+val BlueTick = Color(0xFF1D9BF0)   // public playlist of the owner
+val GoldTick = Color(0xFFFFC107)   // Official playlist (given from the Owner panel)
 
 sealed interface Overlay {
     data class Pl(val p: Playlist) : Overlay
@@ -37,6 +63,8 @@ sealed interface Overlay {
     data object Owner : Overlay
     data object Player : Overlay
 }
+
+private data class ScreenKey(val tab: Int, val overlay: Overlay?)
 
 @Composable
 fun AppRoot(vm: AppViewModel) {
@@ -59,15 +87,23 @@ fun AppRoot(vm: AppViewModel) {
             surfaceVariant = Color(0xFF262626), onBackground = Color.White, onSurface = Color.White,
         )
     }
+    val screen = when {
+        auth == AuthState.Loading -> 0
+        auth == AuthState.LoggedOut -> 1
+        cfg.maintenance && profile?.isOwner != true -> 2
+        else -> 3
+    }
     MaterialTheme(colorScheme = scheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            when {
-                auth == AuthState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-                auth == AuthState.LoggedOut -> LoginScreen(vm)
-                cfg.maintenance && profile?.isOwner != true -> Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) {
-                    Text("App maintenance me hai. Thodi der baad aao.", textAlign = TextAlign.Center, fontSize = 18.sp)
+            Crossfade(targetState = screen, animationSpec = tween(400), label = "root") { s ->
+                when (s) {
+                    0 -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    1 -> LoginScreen(vm)
+                    2 -> Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) {
+                        Text("The app is under maintenance. Please come back in a little while.", textAlign = TextAlign.Center, fontSize = 18.sp)
+                    }
+                    else -> MainScreen(vm)
                 }
-                else -> MainScreen(vm)
             }
         }
     }
@@ -77,17 +113,26 @@ fun AppRoot(vm: AppViewModel) {
 fun LoginScreen(vm: AppViewModel) {
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.message.collect { snack.showSnackbar(it) } }
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val glow by pulse.animateFloat(
+        initialValue = 1f, targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glow",
+    )
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Image(painterResource(R.drawable.ic_nova_foreground), "Nova Music", Modifier.size(120.dp))
+            Image(
+                painterResource(R.drawable.ic_nova_foreground), "Nova Music",
+                Modifier.size(120.dp).graphicsLayer { scaleX = glow; scaleY = glow }.entrance(0),
+            )
             Spacer(Modifier.height(12.dp))
-            Text("Nova Music", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("No ads. Ever.", color = Muted)
+            Text("Nova Music", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.entrance(1))
+            Text("No ads. Ever.", color = Muted, modifier = Modifier.entrance(2))
             Spacer(Modifier.height(40.dp))
             Button(
                 onClick = { vm.loginDiscord() },
                 colors = ButtonDefaults.buttonColors(containerColor = DiscordBlue, contentColor = Color.White),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp).entrance(3),
             ) { Text("Continue with Discord", fontSize = 16.sp) }
         }
         Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { MadeBy() }
@@ -103,53 +148,90 @@ fun MadeBy() {
     )
 }
 
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun MainScreen(vm: AppViewModel) {
     var tab by remember { mutableIntStateOf(0) }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.message.collect { snack.showSnackbar(it) } }
+    // Keeps the progress bar of the mini player and the full player up to date
+    LaunchedEffect(Unit) { while (true) { vm.tick(); delay(500) } }
     BackHandler(overlay != null) { overlay = null }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            if (overlay != Overlay.Player) Column {
-                MiniPlayer(vm) { overlay = Overlay.Player }
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    listOf(
-                        Icons.Default.Home to "Home", Icons.Default.Search to "Search",
-                        Icons.Default.LibraryMusic to "Library", Icons.Default.Person to "You",
-                    ).forEachIndexed { i, (ic, label) ->
-                        NavigationBarItem(
-                            selected = tab == i && overlay == null,
-                            onClick = { tab = i; overlay = null },
-                            icon = { Icon(ic, label) }, label = { Text(label) },
-                        )
+            AnimatedVisibility(
+                visible = overlay != Overlay.Player,
+                enter = expandVertically(tween(300)) + fadeIn(tween(300)),
+                exit = shrinkVertically(tween(250)) + fadeOut(tween(200)),
+            ) {
+                Column {
+                    MiniPlayer(vm) { overlay = Overlay.Player }
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        listOf(
+                            Icons.Default.Home to "Home", Icons.Default.Search to "Search",
+                            Icons.Default.LibraryMusic to "Library", Icons.Default.Person to "You",
+                        ).forEachIndexed { i, (ic, label) ->
+                            NavigationBarItem(
+                                selected = tab == i && overlay == null,
+                                onClick = { tab = i; overlay = null },
+                                icon = { Icon(ic, label) }, label = { Text(label) },
+                            )
+                        }
                     }
                 }
             }
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (val o = overlay) {
-                is Overlay.Pl -> PlaylistScreen(vm, o.p) { overlay = null }
-                Overlay.Liked -> {
-                    val l by vm.liked.collectAsState()
-                    TrackListScreen(vm, "Liked songs", l) { overlay = null }
-                }
-                Overlay.Downloads -> {
-                    val d by vm.downloads.items.collectAsState()
-                    TrackListScreen(vm, "Downloads", d) { overlay = null }
-                }
-                Overlay.Owner -> OwnerPanel(vm) { overlay = null }
-                Overlay.Player -> PlayerScreen(vm, { overlay = null }) { overlay = Overlay.Pl(it) }
-                null -> when (tab) {
-                    0 -> HomeScreen(vm) { overlay = it }
-                    1 -> SearchScreen(vm)
-                    2 -> LibraryScreen(vm) { overlay = it }
-                    else -> YouScreen(vm) { overlay = it }
+            AnimatedContent(
+                targetState = ScreenKey(tab, overlay),
+                transitionSpec = {
+                    val toPlayer = targetState.overlay == Overlay.Player
+                    val fromPlayer = initialState.overlay == Overlay.Player
+                    when {
+                        toPlayer ->
+                            (slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(250))) togetherWith
+                                fadeOut(tween(200))
+                        fromPlayer ->
+                            fadeIn(tween(250)) togetherWith
+                                (slideOutVertically(tween(320, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(250)))
+                        targetState.overlay != null && initialState.overlay == null ->
+                            (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(320))) togetherWith
+                                fadeOut(tween(150))
+                        targetState.overlay == null && initialState.overlay != null ->
+                            fadeIn(tween(300)) togetherWith
+                                (slideOutHorizontally(tween(260)) { it / 4 } + fadeOut(tween(220)))
+                        else -> {
+                            val dir = if (targetState.tab > initialState.tab) 1 else -1
+                            (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { dir * it / 6 } + fadeIn(tween(320))) togetherWith
+                                (slideOutHorizontally(tween(260)) { -dir * it / 6 } + fadeOut(tween(200)))
+                        }
+                    }
+                },
+                label = "screens",
+            ) { key ->
+                when (val o = key.overlay) {
+                    is Overlay.Pl -> PlaylistScreen(vm, o.p) { overlay = null }
+                    Overlay.Liked -> {
+                        val l by vm.liked.collectAsState()
+                        TrackListScreen(vm, "Liked songs", l) { overlay = null }
+                    }
+                    Overlay.Downloads -> {
+                        val d by vm.downloads.items.collectAsState()
+                        TrackListScreen(vm, "Downloads", d) { overlay = null }
+                    }
+                    Overlay.Owner -> OwnerPanel(vm) { overlay = null }
+                    Overlay.Player -> PlayerScreen(vm, { overlay = null }) { overlay = Overlay.Pl(it) }
+                    null -> when (key.tab) {
+                        0 -> HomeScreen(vm) { overlay = it }
+                        1 -> SearchScreen(vm)
+                        2 -> LibraryScreen(vm) { overlay = it }
+                        else -> YouScreen(vm) { overlay = it }
+                    }
                 }
             }
         }
@@ -160,42 +242,72 @@ fun MainScreen(vm: AppViewModel) {
 fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
     val now by vm.nowPlaying.collectAsState()
     val liked by vm.liked.collectAsState()
-    val n = now ?: return
-    val isLiked = liked.any { it.id == n.id }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onOpen).padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val pos by vm.position.collectAsState()
+    val dur by vm.duration.collectAsState()
+    AnimatedVisibility(
+        visible = now != null,
+        enter = slideInVertically(tween(350, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(300)),
+        exit = slideOutVertically(tween(250)) { it } + fadeOut(tween(200)),
     ) {
-        Cover(n.image, 44)
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(n.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-            Text(n.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
-        }
-        IconButton({ vm.likeCurrent() }) {
-            Icon(
-                if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "like",
-                tint = if (isLiked) Accent else LocalContentColor.current,
+        val n = now ?: return@AnimatedVisibility
+        val isLiked = liked.any { it.id == n.id }
+        val progress by animateFloatAsState(
+            targetValue = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
+            animationSpec = tween(450), label = "miniProgress",
+        )
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable(onClick = onOpen),
+        ) {
+            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(n.image, 44)
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    AnimatedContent(
+                        targetState = n.title,
+                        transitionSpec = {
+                            (slideInVertically(tween(250)) { it / 2 } + fadeIn(tween(250))) togetherWith
+                                (slideOutVertically(tween(200)) { -it / 2 } + fadeOut(tween(150)))
+                        },
+                        label = "miniTitle",
+                    ) { title -> Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold) }
+                    Text(n.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
+                }
+                LikeButton(isLiked) { vm.likeCurrent() }
+                IconButton({ vm.prev() }) { Icon(Icons.Default.SkipPrevious, "Previous") }
+                IconButton({ vm.togglePlay() }) {
+                    AnimatedContent(
+                        targetState = n.isPlaying,
+                        transitionSpec = { (scaleIn(tween(180)) + fadeIn(tween(180))) togetherWith (scaleOut(tween(120)) + fadeOut(tween(120))) },
+                        label = "miniPlayPause",
+                    ) { playing -> Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pause" else "Play") }
+                }
+                IconButton({ vm.next() }) { Icon(Icons.Default.SkipNext, "Next") }
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = Accent, trackColor = Color.Transparent,
             )
         }
-        IconButton({ vm.prev() }) { Icon(Icons.Default.SkipPrevious, "prev") }
-        IconButton({ vm.togglePlay() }) {
-            Icon(if (n.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "play")
-        }
-        IconButton({ vm.next() }) { Icon(Icons.Default.SkipNext, "next") }
     }
+}
+
+@Composable
+private fun rememberImageRequest(url: String?): ImageRequest {
+    val ctx = LocalContext.current
+    return remember(url) { ImageRequest.Builder(ctx).data(url?.takeIf { it.isNotBlank() }).crossfade(350).build() }
 }
 
 @Composable
 fun Cover(url: String?, size: Int) {
     AsyncImage(
-        model = url?.takeIf { it.isNotBlank() }, contentDescription = null, contentScale = ContentScale.Crop,
+        model = rememberImageRequest(url), contentDescription = null, contentScale = ContentScale.Crop,
         modifier = Modifier.size(size.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
     )
 }
 
-/** Playlist ka cover (GIF bhi chalta hai). Cover nahi hai to icon dikhta hai. */
+/** Playlist cover (GIFs work too). Shows an icon when there is no cover. */
 @Composable
 fun PlaylistCover(p: Playlist, size: Int) {
     Box(
@@ -204,7 +316,7 @@ fun PlaylistCover(p: Playlist, size: Int) {
     ) {
         if (p.coverUrl.isNotBlank()) {
             AsyncImage(
-                model = p.coverUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                model = rememberImageRequest(p.coverUrl), contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -214,9 +326,9 @@ fun PlaylistCover(p: Playlist, size: Int) {
 }
 
 /**
- * Yellow = Official playlist (owner panel se).
- * Blue = owner ki public playlist.
- * Baaki public/private playlists pe koi tick nahi.
+ * Yellow = Official playlist (given from the Owner panel).
+ * Blue = public playlist of the owner.
+ * Other playlists have no tick.
  */
 @Composable
 fun Tick(p: Playlist, size: Int = 16) {
@@ -229,7 +341,7 @@ fun Tick(p: Playlist, size: Int = 16) {
 
 @Composable
 fun PlaylistCard(p: Playlist, width: Int = 130, onClick: () -> Unit) {
-    Column(Modifier.width(width.dp).clickable(onClick = onClick)) {
+    Column(Modifier.width(width.dp).bounceClick(onClick)) {
         PlaylistCover(p, width)
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
@@ -244,26 +356,40 @@ fun PlaylistCard(p: Playlist, width: Int = 130, onClick: () -> Unit) {
 }
 
 @Composable
-fun TrackRow(vm: AppViewModel, t: Track, onPlay: () -> Unit) {
+fun TrackRow(
+    vm: AppViewModel,
+    t: Track,
+    modifier: Modifier = Modifier,
+    onRemove: (() -> Unit)? = null,
+    onPlay: () -> Unit,
+) {
     val dl by vm.downloads.items.collectAsState()
     val busy by vm.downloading.collectAsState()
     val likedList by vm.liked.collectAsState()
+    val now by vm.nowPlaying.collectAsState()
     val isDl = dl.any { it.id == t.id }
     val isLiked = likedList.any { it.id == t.id }
+    val isCurrent = now?.id == t.id
     var menu by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().bounceClick(onPlay).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(t.localImage ?: t.image, 52)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Text(
+                t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                color = if (isCurrent) Accent else Color.Unspecified,
+            )
             Text(t.artist + if (isDl) "  •  downloaded" else "", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        AnimatedVisibility(isCurrent, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            EqBars(now?.isPlaying == true, Modifier.padding(end = 8.dp))
         }
         if (t.id in busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         Box {
-            IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "menu") }
+            IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { Text(if (isLiked) "Unlike" else "Like") }, onClick = { menu = false; vm.toggleLike(t) })
                 DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
@@ -271,6 +397,9 @@ fun TrackRow(vm: AppViewModel, t: Track, onPlay: () -> Unit) {
                     text = { Text(if (isDl) "Remove download" else if (vm.isPremium) "Download" else "Download (Premium)") },
                     onClick = { menu = false; if (isDl) vm.removeDownload(t) else vm.download(t) },
                 )
+                if (onRemove != null) {
+                    DropdownMenuItem(text = { Text("Remove from this playlist") }, onClick = { menu = false; onRemove() })
+                }
             }
         }
     }
@@ -281,7 +410,7 @@ fun TrackRow(vm: AppViewModel, t: Track, onPlay: () -> Unit) {
             confirmButton = { TextButton({ pick = false }) { Text("Close") } },
             title = { Text("Add to playlist") },
             text = {
-                if (pls.isEmpty()) Text("Pehle Library me playlist banao.")
+                if (pls.isEmpty()) Text("Create a playlist in the Library tab first.")
                 else Column { pls.forEach { p ->
                     Text(p.name, Modifier.fillMaxWidth().clickable { vm.addToPlaylist(p, t); pick = false }.padding(vertical = 12.dp))
                 } }

@@ -1,5 +1,10 @@
 package com.legacy.music
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -38,7 +43,7 @@ private fun greeting(name: String?): String {
 
 @Composable
 private fun TrackTile(t: Track, onClick: () -> Unit) {
-    Column(Modifier.width(120.dp).clickable(onClick = onClick)) {
+    Column(Modifier.width(120.dp).bounceClick(onClick)) {
         Cover(t.localImage ?: t.image, 120)
         Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
         Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
@@ -50,7 +55,7 @@ private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
     Box(
         Modifier.padding(16.dp, 8.dp).fillMaxWidth().height(110.dp).clip(RoundedCornerShape(16.dp))
             .background(Brush.horizontalGradient(listOf(Color(0xFF1E2A5A), Color(0xFF3B2A6B))))
-            .clickable(onClick = onClick),
+            .bounceClick(onClick),
     ) {
         val img = p.bgUrl.ifBlank { p.coverUrl }
         if (img.isNotBlank()) {
@@ -72,6 +77,7 @@ private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
 @Composable
 fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val tracks by vm.home.collectAsState()
+    val loading by vm.homeLoading.collectAsState()
     val pubs by vm.publicPlaylists.collectAsState()
     val mine by vm.myPlaylists.collectAsState()
     val recent by vm.recent.collectAsState()
@@ -82,39 +88,39 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val featured = pubs.firstOrNull { it.official }
 
     LazyColumn(Modifier.fillMaxSize()) {
-        item { Text(greeting(me?.discordName), fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp)) }
+        item { Text(greeting(me?.discordName), fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp).entrance(0)) }
         if (cfg.announcement.isNotBlank()) item {
-            Card(Modifier.padding(16.dp, 8.dp).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f))) {
+            Card(Modifier.padding(16.dp, 8.dp).fillMaxWidth().entrance(1), colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f))) {
                 Text(cfg.announcement, Modifier.padding(16.dp))
             }
         }
-        if (featured != null) item { FeaturedBanner(featured) { open(Overlay.Pl(featured)) } }
+        if (featured != null) item { Box(Modifier.entrance(1)) { FeaturedBanner(featured) { open(Overlay.Pl(featured)) } } }
         item {
             Row(
-                Modifier.padding(16.dp, 4.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant).clickable { vm.dailyMix() }.padding(16.dp),
+                Modifier.padding(16.dp, 4.dp).fillMaxWidth().entrance(2).clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant).bounceClick { vm.dailyMix() }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Daily Mix", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Text("${vm.mixCount()} songs for you • tap to play", color = Muted, fontSize = 12.sp)
                 }
-                Icon(Icons.Default.PlayArrow, "play", tint = Accent, modifier = Modifier.size(32.dp))
+                Icon(Icons.Default.PlayArrow, "Play", tint = Accent, modifier = Modifier.size(32.dp))
             }
         }
         if (recent.isNotEmpty()) {
             item { SectionTitle("Recently played") }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(recent) { i, t -> TrackTile(t) { vm.play(recent, i) } }
+                    itemsIndexed(recent) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(recent, i) } } }
                 }
             }
         }
         if (hits.isNotEmpty()) {
-            item { SectionTitle("India hits (30 sec preview)") }
+            item { SectionTitle("Top this month") }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(hits) { i, t -> TrackTile(t) { vm.play(hits, i) } }
+                    itemsIndexed(hits) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(hits, i) } } }
                 }
             }
         }
@@ -122,7 +128,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             item { SectionTitle("Your playlists") }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(mine) { p -> PlaylistCard(p) { open(Overlay.Pl(p)) } }
+                    itemsIndexed(mine) { i, p -> Box(Modifier.entrance(i)) { PlaylistCard(p) { open(Overlay.Pl(p)) } } }
                 }
             }
         }
@@ -130,7 +136,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             item { SectionTitle("Listen again") }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(liked) { i, t -> TrackTile(t) { vm.play(liked, i) } }
+                    itemsIndexed(liked) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(liked, i) } } }
                 }
             }
         }
@@ -138,12 +144,22 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             item { SectionTitle("Playlists for you") }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(pubs) { p -> PlaylistCard(p) { open(Overlay.Pl(p)) } }
+                    itemsIndexed(pubs) { i, p -> Box(Modifier.entrance(i)) { PlaylistCard(p) { open(Overlay.Pl(p)) } } }
                 }
             }
         }
-        item { SectionTitle("Trending in India") }
-        itemsIndexed(tracks) { i, t -> TrackRow(vm, t) { vm.play(tracks, i) } }
+        item { SectionTitle("Indian vibes") }
+        when {
+            tracks.isNotEmpty() -> itemsIndexed(tracks) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(tracks, i) } }
+            loading -> items(6) { SkeletonRow() }
+            else -> item {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Couldn't load songs.", color = Muted)
+                    Spacer(Modifier.height(8.dp))
+                    FilledTonalButton({ vm.retryHome() }) { Icon(Icons.Default.Refresh, null); Text(" Try again") }
+                }
+            }
+        }
         item { MadeBy() }
     }
 }
@@ -151,6 +167,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
 @Composable
 fun SearchScreen(vm: AppViewModel) {
     val results by vm.results.collectAsState()
+    val searching by vm.searching.collectAsState()
     val recent by vm.recent.collectAsState()
     var q by remember { mutableStateOf("") }
     val chips = listOf("Punjabi", "Hindi", "Bollywood", "Desi hip hop", "Bhojpuri", "Tamil", "Telugu", "Old Hindi", "Lofi Hindi")
@@ -160,28 +177,39 @@ fun SearchScreen(vm: AppViewModel) {
                 value = q, onValueChange = { q = it }, singleLine = true,
                 placeholder = { Text("Songs, artists...") },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = {
+                    AnimatedVisibility(q.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
+                        IconButton({ q = "" }) { Icon(Icons.Default.Close, "Clear") }
+                    }
+                },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { vm.search(q) }),
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
             )
         }
         item {
+            AnimatedVisibility(searching, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+        }
+        item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(chips) { c -> AssistChip(onClick = { q = c; vm.search(c) }, label = { Text(c) }) }
             }
         }
-        if (results.isEmpty() && recent.isNotEmpty()) {
+        if (searching && results.isEmpty()) items(5) { SkeletonRow() }
+        if (results.isEmpty() && !searching && recent.isNotEmpty()) {
             item { SectionTitle("Recently played") }
-            itemsIndexed(recent) { i, t -> TrackRow(vm, t) { vm.play(recent, i) } }
+            itemsIndexed(recent) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(recent, i) } }
         }
-        itemsIndexed(results) { i, t -> TrackRow(vm, t) { vm.play(results, i) } }
+        itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
         item { MadeBy() }
     }
 }
 
 @Composable
-private fun LibRow(icon: ImageVector, title: String, sub: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun LibRow(icon: ImageVector, title: String, sub: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(modifier.fillMaxWidth().bounceClick(onClick).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant), Alignment.Center) {
             Icon(icon, null, tint = Accent)
         }
@@ -195,11 +223,15 @@ private fun LibRow(icon: ImageVector, title: String, sub: String, onClick: () ->
 @Composable
 fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val mine by vm.myPlaylists.collectAsState()
+    val loading by vm.playlistsLoading.collectAsState()
     val dls by vm.downloads.items.collectAsState()
     val liked by vm.liked.collectAsState()
     val profile by vm.profile.collectAsState()
     val premium = profile?.isPremium == true
     var create by remember { mutableStateOf(false) }
+
+    // Always reload playlists when the Library opens
+    LaunchedEffect(Unit) { vm.refreshPlaylists() }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -209,18 +241,26 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             }
         }
         if (!premium) item {
-            Text("Free plan: sirf 1 private playlist. Premium me public playlists + downloads.", color = Muted,
+            Text("Free plan: 1 private playlist. Premium unlocks public playlists and downloads.", color = Muted,
                 modifier = Modifier.padding(horizontal = 16.dp), fontSize = 13.sp)
         }
-        item { LibRow(Icons.Default.Favorite, "Liked songs", "${liked.size} songs") { open(Overlay.Liked) } }
+        item { LibRow(Icons.Default.Favorite, "Liked songs", "${liked.size} songs", Modifier.entrance(0)) { open(Overlay.Liked) } }
         item {
             LibRow(
                 Icons.Default.Download, "Downloads",
                 if (premium) "${dls.size} songs • play without internet" else "Premium only",
+                Modifier.entrance(1),
             ) { open(Overlay.Downloads) }
         }
-        items(mine) { p ->
-            Row(Modifier.fillMaxWidth().clickable { open(Overlay.Pl(p)) }.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (loading && mine.isEmpty()) item {
+            Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
+        }
+        if (!loading && mine.isEmpty()) item {
+            Text("You don't have any playlists yet. Tap \"+ Playlist\" to create one.", color = Muted,
+                modifier = Modifier.padding(16.dp).entrance(2))
+        }
+        itemsIndexed(mine) { i, p ->
+            Row(Modifier.fillMaxWidth().entrance(i + 2).bounceClick { open(Overlay.Pl(p)) }.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlaylistCover(p, 48)
                 Column(Modifier.padding(start = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -260,23 +300,30 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
 fun TrackListScreen(vm: AppViewModel, title: String, list: List<Track>, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "back") }
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
-        if (list.isEmpty()) Text("Abhi yahan kuch nahi hai.", color = Muted, modifier = Modifier.padding(16.dp))
-        LazyColumn { itemsIndexed(list) { i, t -> TrackRow(vm, t) { vm.play(list, i) } } }
+        if (list.isEmpty()) Text("There's nothing here yet.", color = Muted, modifier = Modifier.padding(16.dp))
+        LazyColumn { itemsIndexed(list) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(list, i) } } }
     }
 }
 
 @Composable
 fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
     val me by vm.profile.collectAsState()
+    val version by vm.playlistVersion.collectAsState()
     var p by remember(start.id) { mutableStateOf(start) }
     val mine = p.ownerId == me?.id
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
     var edit by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(p.id) { tracks = vm.playlistTracks(p.id) }
+    LaunchedEffect(p.id, version) {
+        loading = true
+        tracks = vm.playlistTracks(p.id)
+        loading = false
+    }
 
     Box(Modifier.fillMaxSize()) {
         val hasBg = p.bgUrl.isNotBlank()
@@ -287,10 +334,10 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
         CompositionLocalProvider(LocalContentColor provides (if (hasBg) Color.White else LocalContentColor.current)) {
             Column(Modifier.fillMaxSize()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "back") }
+                    IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     Spacer(Modifier.weight(1f))
-                    if (mine) IconButton({ edit = true }) { Icon(Icons.Default.Edit, "edit") }
-                    if (mine) IconButton({ vm.deletePlaylist(p); onBack() }) { Icon(Icons.Default.Delete, "delete") }
+                    if (mine) IconButton({ edit = true }) { Icon(Icons.Default.Edit, "Edit") }
+                    if (mine) IconButton({ confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete") }
                 }
                 Row(Modifier.padding(16.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
                     PlaylistCover(p, 110)
@@ -302,18 +349,44 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                         }
                         if (p.official) Text("Official playlist", color = GoldTick, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         Text("by ${p.ownerName} • ${if (p.isPublic) "Public" else "Private"}", color = Muted, fontSize = 13.sp)
+                        Text("${tracks.size} songs", color = Muted, fontSize = 13.sp)
                     }
                 }
                 if (mine) Row(Modifier.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (me?.isPremium == true) "Public playlist" else "Public (Premium only)", Modifier.weight(1f))
                     Switch(p.isPublic, { v -> p = p.copy(isPublic = v); vm.setPublic(p, v) }, enabled = me?.isPremium == true)
                 }
-                Button({ if (tracks.isNotEmpty()) vm.play(tracks, 0) }, Modifier.padding(horizontal = 16.dp)) {
+                Button({ if (tracks.isNotEmpty()) vm.play(tracks, 0) }, Modifier.padding(horizontal = 16.dp), enabled = tracks.isNotEmpty()) {
                     Icon(Icons.Default.PlayArrow, null); Text(" Play all")
                 }
-                LazyColumn { itemsIndexed(tracks) { i, t -> TrackRow(vm, t) { vm.play(tracks, i) } } }
+                when {
+                    loading && tracks.isEmpty() -> Column { repeat(4) { SkeletonRow() } }
+                    tracks.isEmpty() -> Text(
+                        if (mine) "This playlist is empty. Open the ⋮ menu on any song and choose \"Add to playlist\"."
+                        else "This playlist has no songs yet.",
+                        color = Muted, modifier = Modifier.padding(16.dp),
+                    )
+                    else -> LazyColumn(Modifier.weight(1f)) {
+                        itemsIndexed(tracks) { i, t ->
+                            TrackRow(
+                                vm, t, Modifier.entrance(i),
+                                onRemove = if (mine) ({ vm.removeFromPlaylist(p.id, t.id) }) else null,
+                            ) { vm.play(tracks, i) }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete playlist?") },
+            text = { Text("\"${p.name}\" will be deleted permanently.") },
+            confirmButton = { TextButton({ confirmDelete = false; vm.deletePlaylist(p); onBack() }) { Text("Delete") } },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } },
+        )
     }
 
     if (edit) {
@@ -328,7 +401,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                     OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                     OutlinedTextField(cover, { cover = it }, label = { Text("Photo / GIF link") }, singleLine = true)
                     OutlinedTextField(bg, { bg = it }, label = { Text("Background photo / GIF link") }, singleLine = true)
-                    Text("Direct link daalo (jaise .../abc.gif ya .jpg). Khali chhodo to hat jayega.", color = Muted, fontSize = 12.sp)
+                    Text("Paste a direct link (like .../abc.gif or .jpg). Leave a field empty to remove it.", color = Muted, fontSize = 12.sp)
                 }
             },
             confirmButton = {
@@ -347,22 +420,25 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
 @Composable
 fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val me by vm.profile.collectAsState()
+    val synced by vm.profileSynced.collectAsState()
     val dls by vm.downloads.items.collectAsState()
     val liked by vm.liked.collectAsState()
     val plays by vm.plays.collectAsState()
     val theme by vm.theme.collectAsState()
     val p = me
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (p == null) item {
-            Card(colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f)), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Profile load nahi hui", fontWeight = FontWeight.Bold)
-                    Text("Supabase SQL Editor me fix_profile.sql chalao, phir neeche Refresh dabao.", fontSize = 13.sp)
+        item {
+            AnimatedVisibility(p == null || !synced, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Card(colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f)), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Couldn't load your profile", fontWeight = FontWeight.Bold)
+                        Text("Run supabase/full_setup.sql in the Supabase SQL Editor, then tap Refresh below.", fontSize = 13.sp)
+                    }
                 }
             }
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.entrance(0), verticalAlignment = Alignment.CenterVertically) {
                 Cover(p?.avatarUrl, 64)
                 Column(Modifier.padding(start = 14.dp)) {
                     Text(p?.discordName ?: "", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -375,7 +451,7 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(1)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Premium", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Accent)
                     Text(
@@ -389,10 +465,10 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(2)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Look & feel", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    listOf(listOf("Auto" to 0, "Dark" to 1), listOf("White" to 2, "AMOLED" to 3)).forEach { pair ->
+                    listOf(listOf("Auto" to 0, "Dark" to 1), listOf("Light" to 2, "AMOLED" to 3)).forEach { pair ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             pair.forEach { (label, mode) ->
                                 FilterChip(
@@ -407,10 +483,10 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(3)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Your stats", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Plays in total: $plays", color = Muted, fontSize = 14.sp)
+                    Text("Total plays: $plays", color = Muted, fontSize = 14.sp)
                     Text("Liked songs: ${liked.size}", color = Muted, fontSize = 14.sp)
                     Text("Downloads: ${dls.size}", color = Muted, fontSize = 14.sp)
                 }
@@ -421,7 +497,7 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 Icon(Icons.Default.AdminPanelSettings, null); Text("  Owner panel")
             }
         }
-        item { OutlinedButton({ vm.refreshAll() }, Modifier.fillMaxWidth()) { Text("Refresh") } }
+        item { OutlinedButton({ vm.refreshAll() }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Text("  Refresh") } }
         item { OutlinedButton({ vm.logout() }, Modifier.fillMaxWidth()) { Text("Log out") } }
         item { MadeBy() }
     }

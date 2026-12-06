@@ -7,7 +7,7 @@ import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 
-/** Poori app me GIF (playlist cover / background) chalane ke liye. */
+/** Enables GIF support across the whole app (playlist covers and backgrounds). */
 class NovaApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .components {

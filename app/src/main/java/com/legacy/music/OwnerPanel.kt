@@ -22,7 +22,7 @@ fun OwnerPanel(vm: AppViewModel, onBack: () -> Unit) {
     LaunchedEffect(Unit) { vm.loadUsers() }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "back") }
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text("Owner panel", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
         TabRow(selectedTabIndex = tab) {
@@ -58,7 +58,7 @@ private fun UsersTab(vm: AppViewModel) {
                         Text(tags.joinToString(" • "), color = Muted, fontSize = 12.sp)
                     }
                     Box {
-                        IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "actions") }
+                        IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "Actions") }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text("Premium +30 days") }, onClick = { menu = false; vm.grantPremium(u, 30) })
                             DropdownMenuItem(text = { Text("Premium +1 year") }, onClick = { menu = false; vm.grantPremium(u, 365) })
@@ -83,16 +83,16 @@ private fun ControlTab(vm: AppViewModel) {
     var limit by remember(saved) { mutableStateOf(saved.freePlaylistLimit.toString()) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("Maintenance mode"); Text("Owner ke alawa sab ke liye app band", color = Muted, fontSize = 12.sp) }
+            Column(Modifier.weight(1f)) { Text("Maintenance mode"); Text("The app is closed for everyone except the owner", color = Muted, fontSize = 12.sp) }
             Switch(maintenance, { maintenance = it })
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("Downloads enabled"); Text("Off karne pe koi download nahi kar paayega", color = Muted, fontSize = 12.sp) }
+            Column(Modifier.weight(1f)) { Text("Downloads enabled"); Text("When off, nobody can download songs", color = Muted, fontSize = 12.sp) }
             Switch(dlOn, { dlOn = it })
         }
         OutlinedTextField(limit, { limit = it.filter(Char::isDigit) }, label = { Text("Free playlist limit") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        OutlinedTextField(note, { note = it }, label = { Text("Announcement (Home pe dikhega)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(note, { note = it }, label = { Text("Announcement (shown on Home)") }, modifier = Modifier.fillMaxWidth())
         Button({
             vm.saveConfig(AppConfig(1, maintenance, note.trim(), dlOn, limit.toIntOrNull() ?: 1))
         }, Modifier.fillMaxWidth()) { Text("Save") }
@@ -105,10 +105,10 @@ private fun PlaylistsTab(vm: AppViewModel) {
     LaunchedEffect(Unit) { vm.refreshPublic() }
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            Text("Public playlists. Yellow tick = Official playlist (sirf yahin se mil sakta hai).",
+            Text("Public playlists. Yellow tick = Official playlist (can only be given from here).",
                 color = Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         }
-        if (pubs.isEmpty()) item { Text("Abhi koi public playlist nahi hai.", color = Muted, modifier = Modifier.padding(16.dp)) }
+        if (pubs.isEmpty()) item { Text("There are no public playlists yet.", color = Muted, modifier = Modifier.padding(16.dp)) }
         items(pubs) { p ->
             Row(Modifier.fillMaxWidth().padding(16.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlaylistCover(p, 48)

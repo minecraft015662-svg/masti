@@ -30,10 +30,21 @@ data class Track(
     val audioUrl: String = "",
     val downloadUrl: String = "",
     val downloadAllowed: Boolean = false,
-    // Sirf downloaded songs ke liye (device ke andar ki files)
+    // Only for downloaded songs (files stored on the device)
     val localAudio: String? = null,
     val localImage: String? = null,
 )
+
+/**
+ * The URL that is actually played: the downloaded file if there is one, otherwise the full-length
+ * stream. The stream URL is rebuilt from the track id so saved playlists keep working even if the
+ * Audius node that was stored with the track is no longer available.
+ */
+fun Track.playUrl(): String =
+    localAudio ?: if (audioUrl.contains("/v1/tracks/$id/stream")) AudiusApi.streamUrl(id) else audioUrl
+
+/** Old 30-second preview tracks from the previous version are hidden everywhere. */
+fun Track.isOldPreview(): Boolean = id.startsWith("it_")
 
 @Serializable
 data class Playlist(
@@ -44,9 +55,9 @@ data class Playlist(
     @SerialName("is_public") val isPublic: Boolean = false,
     @SerialName("cover_url") val coverUrl: String = "",
     @SerialName("bg_url") val bgUrl: String = "",
-    // Yellow tick: sirf owner panel se milta hai
+    // Yellow tick: can only be given from the Owner panel
     val official: Boolean = false,
-    // Blue tick: owner ki public playlist (server apne aap set karta hai)
+    // Blue tick: public playlist of the owner (set automatically by the server)
     @SerialName("owner_verified") val ownerVerified: Boolean = false,
 )
 
