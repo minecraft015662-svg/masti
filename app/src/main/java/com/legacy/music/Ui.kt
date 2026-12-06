@@ -28,20 +28,30 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -87,12 +97,12 @@ fun AppRoot(vm: AppViewModel) {
             surfaceVariant = Color(0xFFE6E6EE), onBackground = Color(0xFF111111), onSurface = Color(0xFF111111),
         )
         mode == 3 -> darkColorScheme(
-            primary = Accent, background = Color.Black, surface = Color(0xFF0D0D0D),
-            surfaceVariant = Color(0xFF1B1C22), onBackground = Color.White, onSurface = Color.White,
+            primary = Accent, background = Color.Black, surface = Color(0xFF0E0F12),
+            surfaceVariant = Color(0xFF1A1B20), onBackground = Color.White, onSurface = Color.White,
         )
         else -> darkColorScheme(
-            primary = Accent, background = Color(0xFF121212), surface = Color(0xFF181A20),
-            surfaceVariant = Color(0xFF23252D), onBackground = Color.White, onSurface = Color.White,
+            primary = Accent, background = Color(0xFF0B0B0E), surface = Color(0xFF141519),
+            surfaceVariant = Color(0xFF1E2025), onBackground = Color.White, onSurface = Color.White,
         )
     }
     val screen = when {
@@ -166,6 +176,9 @@ fun MainScreen(vm: AppViewModel) {
     // Keeps the progress bar of the mini player and the full player up to date
     val hasSong by vm.nowPlaying.collectAsState()
     LaunchedEffect(hasSong != null) { while (hasSong != null) { vm.tick(); delay(500) } }
+    LaunchedEffect(Unit) { vm.newPlaylistRequest.collect { overlay = Overlay.NewPlaylist } }
+    val pendingArtist by vm.pendingQuery.collectAsState()
+    LaunchedEffect(pendingArtist) { if (pendingArtist != null) { tab = 1; overlay = null } }
     BackHandler(overlay != null) { overlay = null }
 
     Scaffold(
@@ -179,11 +192,11 @@ fun MainScreen(vm: AppViewModel) {
             ) {
                 Column {
                     MiniPlayer(vm) { overlay = Overlay.Player }
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
                         listOf(
-                            Icons.Default.Home to "Home", Icons.Default.Search to "Search",
-                            Icons.Default.LibraryMusic to "Library", Icons.Default.Person to "You",
-                        ).forEachIndexed { i, (ic, label) ->
+                            Triple(Icons.Filled.Home, Icons.Outlined.Home, "Home"), Triple(Icons.Filled.Search, Icons.Outlined.Search, "Search"),
+                            Triple(Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, "Library"), Triple(Icons.Filled.Person, Icons.Outlined.Person, "You"),
+                        ).forEachIndexed { i, (icOn, icOff, label) ->
                             NavigationBarItem(
                                 selected = tab == i && overlay == null,
                                 onClick = { tab = i; overlay = null },
@@ -194,11 +207,13 @@ fun MainScreen(vm: AppViewModel) {
                                         spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
                                         label = "navIcon",
                                     )
-                                    Icon(ic, label, Modifier.graphicsLayer { scaleX = sc; scaleY = sc })
+                                    Icon(if (sel) icOn else icOff, label, Modifier.graphicsLayer { scaleX = sc; scaleY = sc })
                                 },
                                 label = { Text(label) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = Accent.copy(alpha = .22f), selectedIconColor = Accent, selectedTextColor = Accent,
+                                    indicatorColor = Color.Transparent, selectedIconColor = Accent, selectedTextColor = Accent,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .75f),
+                                    unselectedTextColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .75f),
                                 ),
                             )
                         }
@@ -251,7 +266,7 @@ fun MainScreen(vm: AppViewModel) {
                     Overlay.NewPlaylist -> NewPlaylistScreen(vm) { overlay = null }
                     Overlay.Player -> PlayerScreen(vm, { overlay = null }) { overlay = Overlay.Pl(it) }
                     null -> when (key.tab) {
-                        0 -> HomeScreen(vm) { overlay = it }
+                        0 -> HomeScreen(vm, open = { overlay = it }, goTab = { tab = it; overlay = null })
                         1 -> SearchScreen(vm) { overlay = it }
                         2 -> LibraryScreen(vm) { overlay = it }
                         else -> YouScreen(vm) { overlay = it }
@@ -279,11 +294,12 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
         val progress = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                .clip(RoundedCornerShape(16.dp)).background(Color(0xFF8A8A8E).copy(alpha = .94f))
                 .clickable(onClick = onOpen),
         ) {
-            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(n.image, 44)
+          CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Row(Modifier.padding(start = 6.dp, end = 2.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(n.image, 42, radius = 6)
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     AnimatedContent(
                         targetState = n.title,
@@ -293,9 +309,9 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
                         },
                         label = "miniTitle",
                     ) { title -> Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold) }
-                    Text(n.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
+                    Text(n.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = .8f), fontSize = 12.sp)
                 }
-                LikeButton(isLiked) { vm.likeCurrent() }
+                LikeButton(isLiked, idleTint = Color.White) { vm.likeCurrent() }
                 IconButton({ vm.prev() }) { Icon(Icons.Default.SkipPrevious, "Previous") }
                 IconButton({ vm.togglePlay() }) {
                     AnimatedContent(
@@ -306,7 +322,11 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
                 }
                 IconButton({ vm.next() }) { Icon(Icons.Default.SkipNext, "Next") }
             }
-            SeekBar(progress, enabled = dur > 0, modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 4.dp)) { vm.seekTo((it * dur).toLong()) }
+            SeekBar(
+                progress, enabled = dur > 0, modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 0.dp),
+                activeBrush = SolidColor(Color.White), inactiveColor = Color.White.copy(alpha = .25f), thumb = 8.dp,
+            ) { vm.seekTo((it * dur).toLong()) }
+          }
         }
     }
 }
@@ -322,10 +342,18 @@ private fun rememberImageRequest(url: String?, sizeDp: Int = 0): ImageRequest {
 }
 
 @Composable
-fun Cover(url: String?, size: Int) {
+fun Cover(url: String?, size: Int, radius: Int = 8) {
+    if (url.isNullOrBlank()) {
+        Box(
+            Modifier.size(size.dp).clip(RoundedCornerShape(radius.dp))
+                .background(Brush.linearGradient(listOf(Accent.copy(alpha = .55f), Accent2.copy(alpha = .55f)))),
+            Alignment.Center,
+        ) { Icon(Icons.Default.MusicNote, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size((size / 2).dp)) }
+        return
+    }
     AsyncImage(
         model = rememberImageRequest(url, size), contentDescription = null, contentScale = ContentScale.Crop,
-        modifier = Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.size(size.dp).clip(RoundedCornerShape(radius.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
     )
 }
 
@@ -361,7 +389,7 @@ fun NameWithBadge(name: String, owner: Boolean, fontSize: Int = 16, modifier: Mo
 @Composable
 fun PlaylistCover(p: Playlist, size: Int) {
     Box(
-        Modifier.size(size.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        Modifier.size(size.dp).clip(RoundedCornerShape(if (size >= 100) 8.dp else 6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
         Alignment.Center,
     ) {
         if (p.coverUrl.isNotBlank()) {
@@ -390,17 +418,25 @@ fun Tick(p: Playlist, size: Int = 16) {
 }
 
 @Composable
-fun PlaylistCard(p: Playlist, width: Int = 130, onClick: () -> Unit) {
+fun PlaylistCard(p: Playlist, width: Int = 112, onClick: () -> Unit) {
     Column(Modifier.width(width.dp).bounceClick(onClick)) {
-        PlaylistCover(p, width)
-        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
-            Spacer(Modifier.width(4.dp))
-            Tick(p, 16)
+        Box {
+            PlaylistCover(p, width)
+            // small round play button, bottom-left of the cover
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(8.dp).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = .55f)),
+                Alignment.Center,
+            ) { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+            // tick, top-right of the cover
+            Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { Tick(p, 22) }
         }
         Text(
+            p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Text(
             if (p.official) "Official playlist" else "by ${p.ownerName}",
-            color = if (p.official) GoldTick else Muted, fontSize = 12.sp, maxLines = 1,
+            color = if (p.official) GoldTick else Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -418,6 +454,7 @@ fun TrackRow(
     val likedList by vm.liked.collectAsState()
     val now by vm.nowPlaying.collectAsState()
     val ctx = LocalContext.current
+    val following by vm.following.collectAsState()
     val isDl = dl.any { it.id == t.id }
     val isLiked = likedList.any { it.id == t.id }
     val isCurrent = now?.id == t.id
@@ -427,19 +464,24 @@ fun TrackRow(
         modifier.fillMaxWidth().bounceClick(onPlay).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(t.localImage ?: t.image, 52)
+        Cover(t.localImage ?: t.image, 48, radius = 6)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(
-                t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
-                color = if (isCurrent) Accent else Color.Unspecified,
-            )
-            Text(t.artist + if (isDl) "  •  downloaded" else "", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        AnimatedVisibility(isCurrent, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-            EqBars(now?.isPlaying == true, Modifier.padding(end = 8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedVisibility(isCurrent, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                    EqBars(now?.isPlaying == true, Modifier.padding(end = 6.dp))
+                }
+                Text(
+                    t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.sp,
+                    color = if (isCurrent) Accent else Color.Unspecified, modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isDl) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Default.Check, "Downloaded", tint = PremiumGreen, modifier = Modifier.size(15.dp))
+                }
+            }
+            Text(t.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (t.id in busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        else LikeButton(isLiked, size = 20) { vm.toggleLike(t) }
         Box {
             IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
             DropdownMenu(menu, { menu = false }) {
@@ -447,6 +489,10 @@ fun TrackRow(
                 DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; vm.playNext(t) })
                 DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; vm.addToQueue(t) })
                 DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
+                DropdownMenuItem(
+                    text = { Text(if (t.artist in following) "Unfollow ${t.artist}" else "Follow ${t.artist}") },
+                    onClick = { menu = false; vm.toggleFollow(t.artist) },
+                )
                 DropdownMenuItem(text = { Text("Share") }, onClick = {
                     menu = false
                     val send = Intent(Intent.ACTION_SEND).apply {
@@ -467,25 +513,57 @@ fun TrackRow(
     }
     if (pick) {
         val pls by vm.myPlaylists.collectAsState()
+        val added = remember { mutableStateListOf<String>() }
         AlertDialog(
             onDismissRequest = { pick = false },
-            confirmButton = { TextButton({ pick = false }) { Text("Close") } },
+            confirmButton = { TextButton({ pick = false }) { Text("Done") } },
+            dismissButton = { TextButton({ pick = false; vm.newPlaylistRequest.tryEmit(Unit) }) { Icon(Icons.Default.Add, null); Text(" New playlist") } },
             title = { Text("Add to playlist") },
             text = {
-                if (pls.isEmpty()) Text("Create a playlist in the Library tab first.")
-                else Column { pls.forEach { p ->
-                    Text(p.name, Modifier.fillMaxWidth().clickable { vm.addToPlaylist(p, t); pick = false }.padding(vertical = 12.dp))
-                } }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(t.localImage ?: t.image, 40)
+                        Column(Modifier.padding(start = 10.dp)) {
+                            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                    if (pls.isEmpty()) Text("You have no playlists yet. Tap \"New playlist\" to create one.", color = Muted)
+                    pls.forEach { p ->
+                        val done = p.id in added
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = !done) { vm.addToPlaylist(p, t); added.add(p.id) }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PlaylistCover(p, 44)
+                            Text(p.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                            if (done) Icon(Icons.Default.CheckCircle, "Added", tint = PremiumGreen)
+                            else Icon(Icons.Default.Add, "Add", tint = Muted)
+                        }
+                    }
+                }
             },
         )
     }
 }
 
+/**
+ * Section title with an optional icon on the left and an optional action on the right.
+ * link = true: blue tappable text ("See all", "Clear"). link = false: grey caption ("Most played").
+ */
 @Composable
-fun SectionHeader(text: String, action: String, onAction: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(16.dp, 16.dp, 16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        Text(action, color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(onClick = onAction).padding(4.dp))
+fun SectionHeader(text: String, action: String, onAction: () -> Unit, icon: ImageVector? = null, link: Boolean = true) {
+    Row(Modifier.fillMaxWidth().padding(16.dp, 18.dp, 16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            Icon(icon, null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        if (action.isNotBlank()) {
+            if (link) Text(action, color = Accent, fontSize = 14.sp, modifier = Modifier.clickable(onClick = onAction).padding(4.dp))
+            else Text(action, color = Muted, fontSize = 13.sp)
+        }
     }
 }
 
@@ -509,4 +587,4 @@ fun OfflineBanner(vm: AppViewModel) {
 
 @Composable
 fun SectionTitle(text: String) =
-    Text(text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp))
+    Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 18.dp, 16.dp, 8.dp))

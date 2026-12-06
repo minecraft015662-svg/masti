@@ -13,6 +13,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,6 +52,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -108,12 +112,19 @@ fun Modifier.entrance(index: Int = 0): Modifier = composed {
 
 /** Thin seek bar with a round thumb. Tap or drag to jump forward / back in the song. */
 @Composable
-fun SeekBar(progress: Float, enabled: Boolean, modifier: Modifier = Modifier, onSeek: (Float) -> Unit) {
+fun SeekBar(
+    progress: Float,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    activeBrush: Brush = Brush.horizontalGradient(listOf(Accent, Accent2)),
+    inactiveColor: Color = Color.White.copy(alpha = .22f),
+    thumb: Dp = 14.dp,
+    onSeek: (Float) -> Unit,
+) {
     var width by remember { mutableIntStateOf(1) }
     var drag by remember { mutableStateOf<Float?>(null) }
     val shown = (drag ?: progress).coerceIn(0f, 1f)
     val density = LocalDensity.current
-    val thumb = 14.dp
     Box(
         modifier.height(24.dp).fillMaxWidth()
             .onSizeChanged { width = it.width.coerceAtLeast(1) }
@@ -132,8 +143,8 @@ fun SeekBar(progress: Float, enabled: Boolean, modifier: Modifier = Modifier, on
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .22f)))
-        Box(Modifier.fillMaxWidth(shown).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Brush.horizontalGradient(listOf(Accent, Accent2))))
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(inactiveColor))
+        Box(Modifier.fillMaxWidth(shown).height(3.dp).clip(RoundedCornerShape(2.dp)).background(activeBrush))
         if (enabled) {
             val half = with(density) { (thumb / 2).roundToPx() }
             Box(
@@ -154,6 +165,56 @@ fun GradientButton(text: String, modifier: Modifier = Modifier, enabled: Boolean
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+}
+
+/** Compact gradient pill with an icon (Play / Play all). */
+@Composable
+fun GradientPill(text: String, icon: ImageVector, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(
+        modifier.height(42.dp).clip(RoundedCornerShape(21.dp))
+            .background(if (enabled) Brush.horizontalGradient(listOf(Accent, Accent2)) else Brush.horizontalGradient(listOf(Color(0xFF3A3A3A), Color(0xFF3A3A3A))))
+            .then(if (enabled) Modifier.bounceClick(onClick) else Modifier)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+    }
+}
+
+/** Dark outlined pill with an icon (Shuffle / Edit / Share / Download). */
+@Composable
+fun PillButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(21.dp)
+    Row(
+        modifier.height(42.dp).clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .12f), shape)
+            .then(if (enabled) Modifier.bounceClick(onClick) else Modifier)
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        val c = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .4f)
+        Icon(icon, null, tint = c, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = c, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+    }
+}
+
+/** Small rounded chip used for the search categories. */
+@Composable
+fun PillChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Box(
+        Modifier.clip(shape)
+            .background(if (selected) Accent.copy(alpha = .22f) else Color.Transparent)
+            .border(1.dp, if (selected) Accent else MaterialTheme.colorScheme.onSurface.copy(alpha = .15f), shape)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, fontSize = 13.sp, maxLines = 1, color = if (selected) Accent else MaterialTheme.colorScheme.onSurface) }
 }
 
 /** Moving highlight used for loading placeholders. */

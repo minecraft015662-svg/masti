@@ -80,15 +80,49 @@ object AudiusApi {
             title.contains(q) -> s += 55.0
             hay.contains(q) -> s += 40.0
         }
-        val matched = tokens.count { hay.contains(it) }
+        val words = hay.split(" ")
+        val matched = tokens.count { fuzzyHas(hay, words, it) }
         s += 40.0 * matched / tokens.size
         if (matched == tokens.size) s += 20.0
         return s + kotlin.math.ln(1.0 + t.plays) * 1.5
     }
 
+    private fun edit(a: String, b: String): Int {
+        if (a == b) return 0
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) {
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            }
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
+    /** A word matches when it is inside the text, or is one or two typos away from a word of the text. */
+    private fun fuzzyHas(hay: String, words: List<String>, token: String): Boolean {
+        if (hay.contains(token)) return true
+        if (token.length < 4) return false
+        val allowed = if (token.length >= 7) 2 else 1
+        return words.any { w -> kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed }
+    }
+
     private fun matchedTokens(t: Track, tokens: List<String>): Int {
         val hay = "${norm(t.title)} ${norm(t.artist)}"
-        return tokens.count { hay.contains(it) }
+        val words = hay.split(" ")
+        return tokens.count { fuzzyHas(hay, words, it) }
+    }
+
+    /** Hindi / Punjabi names are spelled in many ways (hasen = haseen), so also try the common spellings. */
+    private fun spellings(tokens: List<String>): List<String> {
+        val q = tokens.joinToString(" ")
+        val out = linkedSetOf<String>()
+        listOf("e" to "ee", "a" to "aa", "o" to "oo", "i" to "ee", "u" to "oo", "ee" to "e", "aa" to "a", "oo" to "u")
+            .forEach { (from, to) -> if (q.contains(from)) out.add(q.replaceFirst(from, to)) }
+        out.remove(q)
+        return out.take(4)
     }
 
     /**
@@ -109,8 +143,9 @@ object AudiusApi {
 
         // Few real matches (for example a long query with several song names): search the words separately too
         val strong = pool.count { matchedTokens(it, tokens) == tokens.size }
-        if (strong < 5 && tokens.size > 1) {
-            val parts = (listOf(tokens.take(2).joinToString(" ")) + tokens).distinct().take(5)
+        if (strong < 8) {
+            val parts = (spellings(tokens) + (if (tokens.size > 1) listOf(tokens.take(2).joinToString(" ")) + tokens else emptyList()))
+                .distinct().take(6)
             pool = pool + parts.map { p -> async { run(p, "relevant") } }.awaitAll().flatMap { it.getOrDefault(emptyList()) }
         }
 

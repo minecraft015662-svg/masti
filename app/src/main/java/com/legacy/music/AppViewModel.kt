@@ -89,6 +89,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val vibration = MutableStateFlow(prefs.getBoolean("vibration", true))
     val weekPlays = MutableStateFlow(0)
     val topArtist = MutableStateFlow<String?>(null)
+    val following = MutableStateFlow(prefs.getString("following", "")!!.split("\n").filter { it.isNotBlank() })
+    /** Set to an artist name to jump to the Search tab and search for it. */
+    val pendingQuery = MutableStateFlow<String?>(null)
+    val newPlaylistRequest = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val queueList = MutableStateFlow<List<Track>>(emptyList())
     val queueIndex = MutableStateFlow(0)
     private var sleepJob: Job? = null
@@ -186,6 +190,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .putString("artist_counts", counts.entries.joinToString("\n") { "${it.key}\t${it.value}" })
             .apply()
         loadStats()
+    }
+
+    fun toggleFollow(artist: String) {
+        following.value = if (artist in following.value) following.value - artist else listOf(artist) + following.value
+        prefs.edit().putString("following", following.value.joinToString("\n")).apply()
+        toast(if (artist in following.value) "Following $artist" else "Unfollowed $artist")
+    }
+
+    fun openArtist(name: String) { pendingQuery.value = name }
+
+    /** Downloads every song of a list (Premium). */
+    fun downloadAll(list: List<Track>) = viewModelScope.launch {
+        if (!isPremium) return@launch toast("Downloads are for Premium users only.")
+        val todo = list.filter { t -> t.downloadAllowed && downloads.items.value.none { it.id == t.id } }
+        if (todo.isEmpty()) return@launch toast("Everything here is already downloaded.")
+        toast("Downloading ${todo.size} songs...")
+        var ok = 0
+        for (t in todo) {
+            downloading.update { it + t.id }
+            if (runCatching { downloads.download(t) }.isSuccess) ok++
+            downloading.update { it - t.id }
+        }
+        toast("Downloaded $ok of ${todo.size} songs")
     }
 
     fun setVibration(on: Boolean) {

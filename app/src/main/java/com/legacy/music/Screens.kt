@@ -8,9 +8,12 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.style.TextAlign
@@ -23,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,61 +55,55 @@ private fun greeting(name: String?): String {
 
 @Composable
 private fun TrackTile(t: Track, onClick: () -> Unit) {
-    Column(Modifier.width(120.dp).bounceClick(onClick)) {
-        Cover(t.localImage ?: t.image, 120)
-        Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    Column(Modifier.width(112.dp).bounceClick(onClick)) {
+        Cover(t.localImage ?: t.image, 112)
+        Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
         Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
     }
 }
 
-@Composable
-private fun QuickTile(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.height(52.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-            .bounceClick(onClick).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = Accent)
-        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
-    }
-}
-
+/** "Album of the week": official playlist with its cover on the left. */
 @Composable
 private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
     Box(
-        Modifier.padding(16.dp, 8.dp).fillMaxWidth().height(110.dp).clip(RoundedCornerShape(16.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFF1E2A5A), Color(0xFF3B2A6B))))
+        Modifier.padding(16.dp, 8.dp).fillMaxWidth().height(100.dp).clip(RoundedCornerShape(16.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF16233F), Color(0xFF2A1F4A))))
             .bounceClick(onClick),
     ) {
         val img = p.bgUrl.ifBlank { p.coverUrl }
         if (img.isNotBlank()) {
             AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .45f)))
-        Column(Modifier.align(Alignment.CenterStart).padding(16.dp)) {
-            Text("ALBUM OF THE WEEK", color = GoldTick, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(p.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                Spacer(Modifier.width(4.dp))
-                Tick(p, 20)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)))
+        Row(Modifier.fillMaxSize().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                PlaylistCover(p, 76)
+                Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) { Tick(p, 18) }
             }
-            Text("by ${p.ownerName}", color = Color.White.copy(alpha = .7f), fontSize = 12.sp)
+            Column(Modifier.padding(start = 14.dp)) {
+                Text("ALBUM OF THE WEEK", color = GoldTick, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(p.name, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("by ${p.ownerName}", color = Color.White.copy(alpha = .7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
 
 @Composable
 private fun StatBox(value: Int, label: String, modifier: Modifier = Modifier) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier.clip(shape).background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .10f), shape).padding(16.dp),
+    ) {
         Text(value.toString(), fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Text(label, color = Muted, fontSize = 12.sp)
     }
 }
 
-private fun storageText(bytes: Long, count: Int): String {
+private fun sizeText(bytes: Long): String {
     val mb = bytes / (1024.0 * 1024.0)
-    val size = if (mb < 1) "${bytes / 1024} KB" else String.format(java.util.Locale.US, "%.0f MB", mb)
-    return "$count songs • $size used"
+    return if (mb < 1) "${bytes / 1024} KB" else String.format(java.util.Locale.US, "%.0f MB", mb)
 }
 
 @Composable
@@ -143,7 +141,7 @@ private fun OfflineHome(vm: AppViewModel) {
 }
 
 @Composable
-fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
+fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit = {}) {
     val tracks by vm.home.collectAsState()
     val loading by vm.homeLoading.collectAsState()
     val pubs by vm.publicPlaylists.collectAsState()
@@ -157,15 +155,15 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val online by vm.online.collectAsState()
     if (!online) { OfflineHome(vm); return }
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
         item {
-            Row(Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp).entrance(0), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(me?.avatarUrl, 40, me?.isPremium == true)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(greeting(null), color = Muted, fontSize = 13.sp)
-                    NameWithBadge(me?.discordName ?: "", me?.isOwner == true, 20)
-                }
+            Row(Modifier.padding(16.dp, 14.dp, 16.dp, 2.dp).entrance(0), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    greeting(me?.discordName), fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Default.AutoAwesome, null, tint = GoldTick, modifier = Modifier.size(18.dp))
             }
         }
         if (cfg.announcement.isNotBlank()) item {
@@ -175,71 +173,63 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         }
         if (featured != null) item { Box(Modifier.entrance(1)) { FeaturedBanner(featured) { open(Overlay.Pl(featured)) } } }
         item {
-            Column(Modifier.padding(16.dp, 4.dp).entrance(1), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickTile(Icons.Default.Favorite, "Liked songs", Modifier.weight(1f)) { open(Overlay.Liked) }
-                    QuickTile(Icons.Default.Download, "Downloads", Modifier.weight(1f)) { open(Overlay.Downloads) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickTile(Icons.Default.Shuffle, "Shuffle all", Modifier.weight(1f)) { vm.shufflePlay(tracks.ifEmpty { hits }) }
-                    QuickTile(Icons.Default.Whatshot, "Top hits", Modifier.weight(1f)) { if (hits.isNotEmpty()) vm.play(hits, 0) }
-                }
-            }
-        }
-        item {
+            val shape = RoundedCornerShape(16.dp)
             Row(
-                Modifier.padding(16.dp, 4.dp).fillMaxWidth().entrance(2).clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant).bounceClick { vm.dailyMix() }.padding(16.dp),
+                Modifier.padding(16.dp, 6.dp).fillMaxWidth().entrance(2).clip(shape)
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF231417), Color(0xFF3A2316))))
+                    .border(1.dp, Color.White.copy(alpha = .08f), shape)
+                    .bounceClick { vm.dailyMix() }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Daily Mix", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("${vm.mixCount()} songs for you • tap to play", color = Muted, fontSize = 12.sp)
+                Icon(Icons.Default.Shuffle, null, tint = Color(0xFFFF8A65), modifier = Modifier.size(24.dp))
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text("Daily Mix", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("${vm.mixCount()} songs you love • tap to play", color = Color.White.copy(alpha = .6f), fontSize = 12.sp)
                 }
-                Icon(Icons.Default.PlayArrow, "Play", tint = Accent, modifier = Modifier.size(32.dp))
+                Icon(Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(30.dp))
             }
         }
         if (recent.isNotEmpty()) {
-            item { SectionHeader("Recently played", "Clear") { vm.clearRecent() } }
+            item { SectionHeader("Recently played", "Clear", { vm.clearRecent() }, icon = Icons.Default.Schedule) }
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     itemsIndexed(recent) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(recent, i) } } }
                 }
             }
         }
-        if (hits.isNotEmpty()) {
-            item { SectionTitle("Top this month") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(hits) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(hits, i) } } }
-                }
-            }
-        }
         if (mine.isNotEmpty()) {
-            item { SectionTitle("Your playlists") }
+            item { SectionHeader("Your playlists", "See all", { goTab(2) }) }
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     itemsIndexed(mine) { i, p -> Box(Modifier.entrance(i)) { PlaylistCard(p) { open(Overlay.Pl(p)) } } }
                 }
             }
         }
-        if (liked.isNotEmpty()) {
-            item { SectionTitle("Listen again") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(liked) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(liked, i) } } }
-                }
-            }
-        }
         if (pubs.isNotEmpty()) {
-            item { SectionTitle("Top playlists") }
+            item { SectionHeader("Top playlists", "Most played", {}, link = false) }
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     itemsIndexed(pubs) { i, p -> Box(Modifier.entrance(i)) { PlaylistCard(p) { open(Overlay.Pl(p)) } } }
                 }
             }
         }
-        item { SectionHeader("Trending now", "Most played on the app") { vm.play(tracks, 0) } }
+        if (liked.isNotEmpty()) {
+            item { SectionHeader("Listen again", "", {}) }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    itemsIndexed(liked) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(liked, i) } } }
+                }
+            }
+        }
+        if (hits.isNotEmpty()) {
+            item { SectionHeader("Top this month", "", {}) }
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    itemsIndexed(hits) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(hits, i) } } }
+                }
+            }
+        }
+        item { SectionHeader("Trending now", "Play all", { vm.play(tracks, 0) }) }
         when {
             tracks.isNotEmpty() -> itemsIndexed(tracks) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(tracks, i) } }
             loading -> items(6) { SkeletonRow() }
@@ -304,6 +294,12 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     var q by rememberSaveable { mutableStateOf("") }
     val suggestions = explore.ifEmpty { hits }.ifEmpty { home }
 
+    val pendingArtist by vm.pendingQuery.collectAsState()
+    LaunchedEffect(pendingArtist) {
+        pendingArtist?.let { q = it; if (online) vm.search(it, save = true); vm.pendingQuery.value = null }
+    }
+    val following by vm.following.collectAsState()
+
     LaunchedEffect(Unit) { vm.ensureExplore() }
     // Live search: starts by itself shortly after you stop typing
     LaunchedEffect(q) {
@@ -316,14 +312,18 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         item {
             OutlinedTextField(
                 value = q, onValueChange = { q = it }, singleLine = true,
-                placeholder = { Text("Songs, artists...") },
+                placeholder = { Text("Songs, artists...", color = Muted) },
                 leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = {
                     AnimatedVisibility(q.isNotEmpty(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
                         IconButton({ q = "" }) { Icon(Icons.Default.Close, "Clear") }
                     }
                 },
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface, unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedBorderColor = Accent, unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f),
+                ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { vm.search(q, save = true) }),
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -337,8 +337,9 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
 
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { PillChip("Recently Played", q.isBlank()) { q = "" } }
                 items(listOf("Punjabi", "Hindi", "English", "Old Hindi", "Lofi", "Party", "Romantic")) { c ->
-                    FilterChip(selected = q == c, onClick = { q = c; if (online) vm.search(c, save = true) }, label = { Text(c) })
+                    PillChip(c, q == c) { q = c; if (online) vm.search(c, save = true) }
                 }
             }
         }
@@ -354,23 +355,20 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             }
             itemsIndexed(local) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(local, i) } }
         } else if (q.isBlank()) {
-            // ----- Nothing typed yet: show songs and ways to browse -----
+            // ----- Nothing typed yet: recently played and downloads first, then ways to browse -----
+            if (recent.isNotEmpty()) {
+                item { SectionHeader("Recently played", "Clear", { vm.clearRecent() }, icon = Icons.Default.Schedule) }
+                itemsIndexed(recent.take(5)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(recent, i) } }
+            }
+            if (dls.isNotEmpty()) {
+                item { SectionHeader("Downloads", "See all", { open(Overlay.Downloads) }, icon = Icons.Default.Download) }
+                itemsIndexed(dls.take(4)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(dls, i) } }
+            }
             if (history.isNotEmpty()) {
-                item {
-                    Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp, 8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Recent searches", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        TextButton({ vm.clearHistory() }) { Text("Clear") }
-                    }
-                }
+                item { SectionHeader("Recent searches", "Clear", { vm.clearHistory() }, icon = Icons.Default.History) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(history) { h ->
-                            AssistChip(
-                                onClick = { q = h; vm.search(h, save = true) },
-                                label = { Text(h) },
-                                leadingIcon = { Icon(Icons.Default.History, null, Modifier.size(16.dp)) },
-                            )
-                        }
+                        items(history) { h -> PillChip(h, false) { q = h; vm.search(h, save = true) } }
                     }
                 }
             }
@@ -387,19 +385,6 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
-            }
-            if (recent.isNotEmpty()) {
-                item {
-                    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 8.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Recently played", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        TextButton({ vm.clearRecent() }) { Text("Clear") }
-                    }
-                }
-                itemsIndexed(recent.take(8)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(recent, i) } }
-            }
-            if (dls.isNotEmpty()) {
-                item { SectionHeader("Downloads", "See all") { open(Overlay.Downloads) } }
-                itemsIndexed(dls.take(4)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(dls, i) } }
             }
         } else {
             // ----- Results -----
@@ -421,6 +406,29 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                     }
                 }
             }
+            if (results.isNotEmpty()) {
+                val artists = results.groupBy { it.artist }.entries.sortedByDescending { it.value.size }.take(6)
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(artists) { (name, songs) ->
+                            Row(
+                                Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .bounceClick { q = name; vm.search(name, save = true) }.padding(6.dp, 6.dp, 12.dp, 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Avatar(songs.first().image, 32, false)
+                                Column(Modifier.padding(start = 8.dp).widthIn(max = 150.dp)) {
+                                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text("${songs.size} songs", color = Muted, fontSize = 11.sp)
+                                }
+                                IconButton({ vm.toggleFollow(name) }, Modifier.size(32.dp)) {
+                                    Icon(if (name in following) Icons.Default.Star else Icons.Default.StarBorder, "Follow", tint = Accent, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
         }
         item { MadeBy() }
@@ -428,13 +436,13 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
 }
 
 @Composable
-private fun LibRow(icon: ImageVector, title: String, sub: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun LibRow(brush: Brush, icon: ImageVector, title: String, sub: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(modifier.fillMaxWidth().bounceClick(onClick).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant), Alignment.Center) {
-            Icon(icon, null, tint = Accent)
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(brush), Alignment.Center) {
+            Icon(icon, null, tint = Color.White)
         }
         Column(Modifier.padding(start = 14.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp)
             Text(sub, color = Muted, fontSize = 12.sp)
         }
     }
@@ -448,25 +456,31 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val liked by vm.liked.collectAsState()
     val profile by vm.profile.collectAsState()
     val premium = profile?.isPremium == true
+    var deleting by remember { mutableStateOf<Playlist?>(null) }
 
     // Always reload playlists when the Library opens
     LaunchedEffect(Unit) { vm.refreshPlaylists() }
 
     LazyColumn(Modifier.fillMaxSize()) {
+        item { Text("Library", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 10.dp)) }
         item {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Library", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                FilledTonalButton({ open(Overlay.NewPlaylist) }) { Icon(Icons.Default.Add, null); Text(" Playlist") }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GradientPill("Playlist", Icons.Default.Add) { open(Overlay.NewPlaylist) }
             }
         }
         if (!premium) item {
             Text("Free plan: 1 private playlist. Premium unlocks public playlists and downloads.", color = Muted,
-                modifier = Modifier.padding(horizontal = 16.dp), fontSize = 13.sp)
+                modifier = Modifier.padding(16.dp, 8.dp), fontSize = 13.sp)
         }
-        item { LibRow(Icons.Default.Favorite, "Liked songs", "${liked.size} songs", Modifier.entrance(0)) { open(Overlay.Liked) } }
         item {
             LibRow(
-                Icons.Default.Download, "Downloads",
+                Brush.linearGradient(listOf(Color(0xFF6D5BD0), Color(0xFF4D8DFF))), Icons.Default.Favorite,
+                "Liked songs", "${liked.size} songs", Modifier.entrance(0),
+            ) { open(Overlay.Liked) }
+        }
+        item {
+            LibRow(
+                Brush.linearGradient(listOf(Color(0xFF1ABC9C), Color(0xFF0E8E8A))), Icons.Default.Download, "Downloads",
                 if (premium) "${dls.size} songs • play without internet" else "Premium only",
                 Modifier.entrance(1),
             ) { open(Overlay.Downloads) }
@@ -479,21 +493,41 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 modifier = Modifier.padding(16.dp).entrance(2))
         }
         itemsIndexed(mine) { i, p ->
-            Row(Modifier.fillMaxWidth().entrance(i + 2).bounceClick { open(Overlay.Pl(p)) }.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            var menu by remember { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().entrance(i + 2).bounceClick { open(Overlay.Pl(p)) }.padding(16.dp, 6.dp, 4.dp, 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 PlaylistCover(p, 48)
-                Column(Modifier.padding(start = 14.dp)) {
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(p.name, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                        Text(p.name, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         Spacer(Modifier.width(4.dp))
                         Tick(p, 16)
                     }
                     Text(if (p.isPublic) "Public" else "Private", color = Muted, fontSize = 12.sp)
+                }
+                Box {
+                    IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; open(Overlay.Pl(p)) })
+                        DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; deleting = p })
+                    }
                 }
             }
         }
         item { MadeBy() }
     }
 
+    deleting?.let { p ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete playlist?") },
+            text = { Text("\"${p.name}\" will be deleted permanently.") },
+            confirmButton = { TextButton({ deleting = null; vm.deletePlaylist(p) }) { Text("Delete") } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -504,11 +538,11 @@ fun TrackListScreen(vm: AppViewModel, title: String, list: List<Track>, onBack: 
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
         if (list.isEmpty()) Text("There's nothing here yet.", color = Muted, modifier = Modifier.padding(16.dp))
-        else Row(Modifier.padding(16.dp, 4.dp, 16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GradientButton("Play") { vm.play(list, 0) }
-            OutlinedButton({ vm.shufflePlay(list) }) { Icon(Icons.Default.Shuffle, null); Text(" Shuffle") }
+        else Row(Modifier.padding(16.dp, 4.dp, 16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            GradientPill("Play", Icons.Default.PlayArrow) { vm.play(list, 0) }
+            PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(list) }
             Spacer(Modifier.weight(1f))
-            Text("${list.size} songs", color = Muted, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically))
+            Text("${list.size} songs", color = Muted, fontSize = 13.sp)
         }
         LazyColumn { itemsIndexed(list) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(list, i) } } }
     }
@@ -525,65 +559,92 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
     var edit by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     LaunchedEffect(p.id, version) {
         loading = true
         tracks = vm.playlistTracks(p.id)
         loading = false
     }
+    val hasBg = p.bgUrl.isNotBlank()
+    val pageColor = MaterialTheme.colorScheme.background
 
-    Box(Modifier.fillMaxSize()) {
-        val hasBg = p.bgUrl.isNotBlank()
-        if (hasBg) {
-            AsyncImage(model = p.bgUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .6f)))
-        }
-        CompositionLocalProvider(LocalContentColor provides (if (hasBg) Color.White else LocalContentColor.current)) {
-            Column(Modifier.fillMaxSize()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                    Spacer(Modifier.weight(1f))
-                    if (mine) IconButton({ edit = true }) { Icon(Icons.Default.Edit, "Edit") }
-                    if (mine) IconButton({ confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete") }
-                }
-                Row(Modifier.padding(16.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PlaylistCover(p, 110)
-                    Column(Modifier.padding(start = 16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(p.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, modifier = Modifier.weight(1f, fill = false))
-                            Spacer(Modifier.width(6.dp))
-                            Tick(p, 20)
-                        }
-                        if (p.official) Text("Official playlist", color = GoldTick, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Text("by ${p.ownerName} • ${if (p.isPublic) "Public" else "Private"}", color = Muted, fontSize = 13.sp)
-                        Text("${tracks.size} songs", color = Muted, fontSize = 13.sp)
-                    }
-                }
-                if (mine) Row(Modifier.padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (me?.isPremium == true) "Public playlist" else "Public (Premium only)", Modifier.weight(1f))
-                    Switch(p.isPublic, { v -> p = p.copy(isPublic = v); vm.setPublic(p, v) }, enabled = me?.isPremium == true)
-                }
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GradientButton("Play all", enabled = tracks.isNotEmpty()) { vm.play(tracks, 0) }
-                    OutlinedButton({ vm.shufflePlay(tracks) }, enabled = tracks.isNotEmpty()) {
-                        Icon(Icons.Default.Shuffle, null); Text(" Shuffle")
-                    }
-                }
-                when {
-                    loading && tracks.isEmpty() -> Column { repeat(4) { SkeletonRow() } }
-                    tracks.isEmpty() -> Text(
-                        if (mine) "This playlist is empty. Open the ⋮ menu on any song and choose \"Add to playlist\"."
-                        else "This playlist has no songs yet.",
-                        color = Muted, modifier = Modifier.padding(16.dp),
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Box(Modifier.fillMaxWidth()) {
+                // Banner photo that fades into the page background
+                if (hasBg) {
+                    AsyncImage(model = p.bgUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    Box(
+                        Modifier.matchParentSize().background(
+                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = .15f), Color.Black.copy(alpha = .4f), pageColor)),
+                        ),
                     )
-                    else -> LazyColumn(Modifier.weight(1f)) {
-                        itemsIndexed(tracks) { i, t ->
-                            TrackRow(
-                                vm, t, Modifier.entrance(i),
-                                onRemove = if (mine) ({ vm.removeFromPlaylist(p.id, t.id) }) else null,
-                            ) { vm.play(tracks, i) }
+                }
+                CompositionLocalProvider(LocalContentColor provides (if (hasBg) Color.White else LocalContentColor.current)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                            Spacer(Modifier.weight(1f))
+                            if (mine) IconButton({ confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete") }
+                        }
+                        Spacer(Modifier.height(if (hasBg) 70.dp else 0.dp))
+                        Row(Modifier.padding(16.dp, 0.dp), verticalAlignment = Alignment.Bottom) {
+                            Box {
+                                PlaylistCover(p, 120)
+                                Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { Tick(p, 26) }
+                            }
+                            Column(Modifier.padding(start = 16.dp)) {
+                                Text(p.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (p.official) Text("Official playlist", color = GoldTick, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                                        Alignment.Center,
+                                    ) { Text(p.ownerName.take(1).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(p.ownerName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    if (p.ownerVerified) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(Icons.Default.Verified, null, tint = GoldTick, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                                Text("@${p.ownerName} • ${if (p.isPublic) "Public" else "Private"}", color = Muted, fontSize = 12.sp)
+                                Text("${tracks.size} songs", color = Muted, fontSize = 12.sp)
+                            }
+                        }
+                        Row(Modifier.padding(16.dp, 14.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GradientPill("Play", Icons.Default.PlayArrow, enabled = tracks.isNotEmpty()) { vm.play(tracks, 0) }
+                            PillButton("Shuffle", Icons.Default.Shuffle, enabled = tracks.isNotEmpty()) { vm.shufflePlay(tracks) }
+                            if (mine) PillButton("Edit", Icons.Default.Edit) { edit = true }
+                        }
+                        Row(Modifier.padding(16.dp, 8.dp, 16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillButton("Share", Icons.Default.Share) {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, "Listen to \"${p.name}\" by ${p.ownerName} on Nova Music (${tracks.size} songs)")
+                                }
+                                ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                            PillButton("Download", Icons.Default.Download) { vm.downloadAll(tracks) }
                         }
                     }
                 }
+            }
+        }
+        when {
+            loading && tracks.isEmpty() -> items(4) { SkeletonRow() }
+            tracks.isEmpty() -> item {
+                Text(
+                    if (mine) "This playlist is empty. Open the ⋮ menu on any song and choose \"Add to playlist\"."
+                    else "This playlist has no songs yet.",
+                    color = Muted, modifier = Modifier.padding(16.dp),
+                )
+            }
+            else -> itemsIndexed(tracks) { i, t ->
+                TrackRow(
+                    vm, t, Modifier.entrance(i),
+                    onRemove = if (mine) ({ vm.removeFromPlaylist(p.id, t.id) }) else null,
+                ) { vm.play(tracks, i) }
             }
         }
     }
@@ -610,6 +671,10 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                     OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                     PhotoField("Cover photo", cover, false, vm) { cover = it }
                     PhotoField("Background", bg, true, vm) { bg = it }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (me?.isPremium == true) "Public playlist" else "Public (Premium only)", Modifier.weight(1f))
+                        Switch(p.isPublic, { v -> p = p.copy(isPublic = v); vm.setPublic(p, v) }, enabled = me?.isPremium == true)
+                    }
                 }
             },
             confirmButton = {
@@ -625,6 +690,52 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
     }
 }
 
+/** Segmented control (Auto | Dark | White | AMOLED). */
+@Composable
+private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp),
+    ) {
+        options.forEachIndexed { i, label ->
+            val sel = i == selected
+            Box(
+                Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(10.dp))
+                    .background(if (sel) MaterialTheme.colorScheme.background else Color.Transparent)
+                    .clickable { onSelect(i) },
+                Alignment.Center,
+            ) {
+                Text(
+                    label, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    color = if (sel) MaterialTheme.colorScheme.onBackground else Muted,
+                )
+            }
+        }
+    }
+}
+
+/** Dark card with a thin border (Look & feel, stats...). */
+@Composable
+private fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .10f), shape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun ActionRow(icon: ImageVector, text: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, modifier = Modifier.size(22.dp))
+        Text(text, fontSize = 15.sp, modifier = Modifier.padding(start = 16.dp))
+    }
+}
+
+private fun dateText(iso: String?): String =
+    iso?.take(10)?.split("-")?.takeIf { it.size == 3 }?.reversed()?.joinToString("/") ?: ""
+
 @Composable
 fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val me by vm.profile.collectAsState()
@@ -636,6 +747,7 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val weekPlays by vm.weekPlays.collectAsState()
     val topArtist by vm.topArtist.collectAsState()
     val vibration by vm.vibration.collectAsState()
+    val followed by vm.following.collectAsState()
     val theme by vm.theme.collectAsState()
     val p = me
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -652,67 +764,64 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         }
         item {
             Row(Modifier.entrance(0), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(p?.avatarUrl, 76, p?.isPremium == true)
-                Column(Modifier.padding(start = 16.dp)) {
-                    NameWithBadge(p?.discordName ?: "", p?.isOwner == true, 22)
+                Avatar(p?.avatarUrl, 64, p?.isPremium == true)
+                Column(Modifier.padding(start = 14.dp)) {
+                    NameWithBadge(p?.discordName ?: "", p?.isOwner == true, 20)
                     Text(
-                        when { p?.isOwner == true -> "Owner • Discord login"; p?.isPremium == true -> "Premium • Discord login"; else -> "Free • Discord login" },
-                        color = if (p?.isPremium == true) PremiumGreen else Muted, fontSize = 13.sp,
+                        "@${p?.discordName ?: ""} · " + when { p?.isOwner == true -> "Owner"; p?.isPremium == true -> "Premium"; else -> "Free" } + " · Discord login",
+                        color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    if (p?.discordId != null) Text("Discord ID: ${p.discordId}", color = Muted, fontSize = 11.sp)
                 }
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(1)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Premium", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Accent)
-                    Text(
-                        if (p?.isOwner == true) "Owner: lifetime premium"
-                        else if (p?.isPremium == true) "Active until ${p.premiumUntil?.take(10)}"
-                        else "Free plan", color = Muted, fontSize = 13.sp,
-                    )
-                    listOf(
-                        "Download songs, listen offline", "Public playlists stay public",
-                        "Green ring around your profile photo", "No ads (for everyone)",
-                    ).forEach {
-                        Row { Text("✓  ", color = PremiumGreen, fontWeight = FontWeight.Bold); Text(it, fontSize = 14.sp) }
-                    }
+            val shape = RoundedCornerShape(16.dp)
+            Column(
+                Modifier.fillMaxWidth().entrance(1).clip(shape)
+                    .background(Brush.linearGradient(listOf(Color(0xFF241A45), Color(0xFF3A1A2C), Color(0xFF2C1A12))))
+                    .border(1.dp, Color(0xFFB04A7A).copy(alpha = .55f), shape).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.WorkspacePremium, null, tint = GoldTick, modifier = Modifier.size(22.dp))
+                    Text("Premium", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(start = 8.dp))
                 }
-            }
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(2)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Look & feel", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    listOf(listOf("Auto" to 0, "Dark" to 1), listOf("Light" to 2, "AMOLED" to 3)).forEach { pair ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            pair.forEach { (label, mode) ->
-                                FilterChip(
-                                    selected = theme == mode, onClick = { vm.setTheme(mode) },
-                                    label = { Text(label, maxLines = 1) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(3)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Vibration feedback", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    when {
+                        p?.isOwner == true -> "Owner: lifetime premium"
+                        p?.isPremium == true -> "You have Premium. Thank you!"
+                        else -> "Free plan"
+                    }, color = Color.White.copy(alpha = .7f), fontSize = 13.sp,
+                )
+                if (p?.isPremium == true && p.isOwner.not()) Text("Active until ${dateText(p.premiumUntil)}", color = Color.White.copy(alpha = .7f), fontSize = 13.sp)
+                Spacer(Modifier.height(2.dp))
+                listOf(
+                    "Create & edit playlists", "Download songs, listen offline", "Premium ring around your profile photo",
+                    "Public playlists stay public", "No ads (for everyone)",
+                ).forEach {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("A tiny vibration when you tap buttons.", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Switch(vibration, { vm.setVibration(it) })
+                        Icon(Icons.Default.Check, null, tint = Color(0xFF2DD4BF), modifier = Modifier.size(18.dp))
+                        Text(it, fontSize = 14.sp, color = Color.White, modifier = Modifier.padding(start = 12.dp))
                     }
+                }
+            }
+        }
+        item {
+            SettingsCard(Modifier.entrance(2)) {
+                Text("Look & feel", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Segmented(listOf("Auto", "Dark", "White", "AMOLED"), theme) { vm.setTheme(it) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Vibration feedback", fontWeight = FontWeight.Medium)
+                        Text("A tiny vibration when you tap buttons.", color = Muted, fontSize = 12.sp)
+                    }
+                    Switch(vibration, { vm.setVibration(it) })
                 }
             }
         }
         item { Column {
             Text("Your stats", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatBox(weekPlays, "Plays this week", Modifier.weight(1f))
@@ -726,30 +835,24 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             if (topArtist != null) Text("Your top artist: $topArtist", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         } }
         item {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Download, null, tint = Accent)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text("Downloads", fontWeight = FontWeight.SemiBold)
-                    Text(storageText(vm.downloads.sizeBytes(), dls.size), color = Muted, fontSize = 12.sp)
+            Column {
+                Text("Followed artists", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (followed.isEmpty()) Text("Search an artist and tap Follow. They will show up here.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                else LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(followed) { a -> PillChip(a, false) { vm.openArtist(a) } }
                 }
-            }
-        }
-        if (p?.isOwner == true) item {
-            Button({ open(Overlay.Owner) }, Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.AdminPanelSettings, null); Text("  Owner panel")
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().entrance(4)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Clean up", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    TextButton({ vm.clearHistory() }) { Icon(Icons.Default.History, null); Text("  Clear search history") }
-                    TextButton({ vm.clearRecent() }) { Icon(Icons.Default.Delete, null); Text("  Clear recently played") }
-                }
+            Column {
+                if (p?.isOwner == true) ActionRow(Icons.Default.AdminPanelSettings, "Owner panel") { open(Overlay.Owner) }
+                ActionRow(Icons.Default.Refresh, "Refresh") { vm.refreshAll() }
+                ActionRow(Icons.Default.Download, "Downloads · ${sizeText(vm.downloads.sizeBytes())} used") { open(Overlay.Downloads) }
+                ActionRow(Icons.Default.History, "Clear search history") { vm.clearHistory() }
+                ActionRow(Icons.Default.Delete, "Clear recently played") { vm.clearRecent() }
+                ActionRow(Icons.AutoMirrored.Filled.Logout, "Log out") { vm.logout() }
             }
         }
-        item { OutlinedButton({ vm.refreshAll() }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Text("  Refresh") } }
-        item { OutlinedButton({ vm.logout() }, Modifier.fillMaxWidth()) { Text("Log out") } }
         item { Text("Nova Music v2.0", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
         item { MadeBy() }
     }
