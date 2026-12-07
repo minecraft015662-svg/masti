@@ -20,6 +20,7 @@
 - **Home and the Search landing show Indian songs only** (Hindi, Punjabi, Bollywood, desi hip hop, Bhojpuri, Haryanvi, Tamil, Telugu ...). Songs from other countries show up only when you type a search for them
 - **Autoplay**: follows the song that is playing: same artist first, then Audius related tracks, then same genre/tags and language (never a random mix; downloaded songs when offline) are added, so the next song starts by itself. Switch it on/off in the full player or in the You tab
 - **Full player**: the playing cover is in the middle and the previous / next song's cover peeks in from the sides. Swipe the cover left / right (or tap a side cover) to change the song. An "Up next" card shows the next song, and the glow and background take the main colour of the cover
+- **Nova Music logo** on every main screen (Home, Search, Library, You, Login) and as the app icon
 - Mini player: swipe it left / right to change the song
 - Home: "Quick picks" grid for one-tap playing
 - Smooth animations: animated screen transitions, bouncy press feedback, staggered list entrances, loading skeletons, equalizer bars on the playing song, animated mini player and full player

@@ -262,7 +262,7 @@ fun LoginScreen(vm: AppViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.weight(0.6f))
-            Box(Modifier.entrance(0)) { VinylHero() }
+            Box(Modifier.entrance(0).padding(bottom = 16.dp)) { NovaMark(size = 132, radius = 32) }
             Text(
                 "Nova Music",
                 style = TextStyle(

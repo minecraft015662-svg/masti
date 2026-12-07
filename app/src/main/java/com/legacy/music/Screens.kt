@@ -209,6 +209,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
     if (!online) { OfflineHome(vm); return }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
+        item { NovaBar() }
         item {
             Row(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp).entrance(0), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -335,14 +336,30 @@ private fun GenreCard(g: Genre, index: Int, modifier: Modifier = Modifier, onCli
     }
 }
 
+/** The Nova Music logo (same picture everywhere in the app). */
+@Composable
+fun NovaMark(size: Int = 34, radius: Int = 9, modifier: Modifier = Modifier) {
+    Image(
+        painterResource(R.drawable.nova_logo), "Nova Music", contentScale = ContentScale.Crop,
+        modifier = modifier.size(size.dp).clip(RoundedCornerShape(radius.dp)),
+    )
+}
+
+/** Logo + app name row shown at the top of Home, Library and You (Search has its own bar with the same logo). */
+@Composable
+fun NovaBar(modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(16.dp, 10.dp, 16.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        NovaMark()
+        Spacer(Modifier.width(10.dp))
+        Text("Nova Music", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
 /** Top bar of the Search tab: logo + app name on the left, bell, search and profile photo on the right. */
 @Composable
 private fun SearchHeader(avatar: String?, premium: Boolean, onBell: () -> Unit, onSearch: () -> Unit, onProfile: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 12.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
-        Image(
-            painterResource(R.drawable.nova_logo), "Nova Music", contentScale = ContentScale.Crop,
-            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)),
-        )
+        NovaMark()
         Spacer(Modifier.width(10.dp))
         Text("Nova Music", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
         IconButton(onBell) { Icon(Icons.Outlined.NotificationsNone, "Notifications", modifier = Modifier.size(26.dp)) }
@@ -597,6 +614,7 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     LaunchedEffect(Unit) { vm.refreshPlaylists() }
 
     LazyColumn(Modifier.fillMaxSize()) {
+        item { NovaBar() }
         item { Text("Library", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 10.dp)) }
         item {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -891,6 +909,7 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val theme by vm.theme.collectAsState()
     val p = me
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Row(verticalAlignment = Alignment.CenterVertically) { NovaMark(); Spacer(Modifier.width(10.dp)); Text("Nova Music", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) } }
         item {
             AnimatedVisibility(p == null || !synced, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Card(colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f)), modifier = Modifier.fillMaxWidth()) {
