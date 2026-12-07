@@ -469,13 +469,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (on) controller?.let { autoFor = null; maybeAutoplay(it) }
     }
 
-    /** Songs that fit the one that is playing: more by the same artist first, then the Indian mix. Offline: downloaded songs. */
+    /** Songs that fit the one that is playing, best first and always in the same order (nothing is shuffled). Offline: downloaded songs, same artist first. */
     private suspend fun autoplayCandidates(base: Track): List<Track> {
-        if (!online.value) return downloads.items.value.shuffled()
-        val same = runCatching { AudiusApi.search(base.artist.trim()) }.getOrDefault(emptyList())
-            .filter { it.id != base.id }.shuffled().take(5)
-        val mix = runCatching { AudiusApi.indiaExplore() }.getOrDefault(emptyList()).shuffled()
-        return (same + mix).distinctBy { it.id }
+        if (!online.value) {
+            val dl = downloads.items.value.filter { it.id != base.id }
+            return dl.filter { it.artist == base.artist } + dl.filter { it.artist != base.artist }
+        }
+        return runCatching { AudiusApi.similarTo(base) }.getOrDefault(emptyList())
     }
 
     /**
@@ -560,6 +560,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.prepare(); c.play()
     }
 
+    /**
+     * Tap on a song of a mixed list (Home, Search results, Trending): that song plays first and the next songs
+     * are similar to it (same artist / related / same genre), not the rest of the mixed list.
+     * Albums, playlists, Liked, Recent and Downloads still play in their own order with play().
+     */
+    fun playFrom(list: List<Track>, index: Int) {
+        val t = list.getOrNull(index) ?: return
+        if (autoplay.value && online.value) play(listOf(t), 0) else play(list, index)
+    }
+
     // ---------- Full player controls ----------
     fun tick() {
         val c = controller ?: return
@@ -613,9 +623,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** "You might also like": more songs by the same artist. */
-    suspend fun related(artist: String, excludeId: String): List<Track> = runCatching {
-        AudiusApi.search(artist.trim()).filter { it.id != excludeId }.distinctBy { it.id }.take(10)
-    }.getOrDefault(emptyList())
+    suspend fun related(artist: String, excludeId: String): List<Track> {
+        val base = (queue.find { it.id == excludeId } ?: liked.value.find { it.id == excludeId } ?: recent.value.find { it.id == excludeId })
+        val similar = base?.let { runCatching { AudiusApi.similarTo(it, 10) }.getOrDefault(emptyList()) }.orEmpty()
+        if (similar.isNotEmpty()) return similar
+        return runCatching {
+            AudiusApi.search(artist.trim()).filter { it.id != excludeId }.distinctBy { it.id }.take(10)
+        }.getOrDefault(emptyList())
+    }
 
     /** Plays the song right after the current one. */
     fun playNext(t: Track) {

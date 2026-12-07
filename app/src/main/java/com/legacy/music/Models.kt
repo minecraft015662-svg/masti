@@ -44,6 +44,9 @@ data class Track(
     val album: String = "",
     // true when the song looks Indian (Hindi / Punjabi / Bollywood ...). Home and the Search landing only show these.
     val indian: Boolean = false,
+    // Used by autoplay to find songs that fit the one that is playing
+    val genre: String = "",
+    val tags: String = "",
 )
 
 /**
@@ -109,6 +112,6 @@ data class AppConfig(
 data class ArtistHit(val name: String, val image: String, val followers: Long)
 
 /** An album found by the search (shown in the "Album" row). */
-data class AlbumHit(val id: String, val title: String, val artist: String, val image: String, val trackCount: Int)
+data class AlbumHit(val id: String, val title: String, val artist: String, val image: String, val trackCount: Int, val isAlbum: Boolean = true)
 
 data class Now(val id: String, val title: String, val artist: String, val image: String, val isPlaying: Boolean)

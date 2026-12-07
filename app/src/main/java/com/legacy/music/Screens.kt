@@ -176,7 +176,7 @@ private fun QuickPicks(vm: AppViewModel, list: List<Track>) {
                         tween(300), label = "quickBg",
                     )
                     Row(
-                        Modifier.weight(1f).entrance(index).clip(RoundedCornerShape(10.dp)).background(bg).bounceClick { vm.play(list, index) },
+                        Modifier.weight(1f).entrance(index).clip(RoundedCornerShape(10.dp)).background(bg).bounceClick { vm.playFrom(list, index) },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Cover(t.localImage ?: t.image, 52, radius = 0)
@@ -280,13 +280,13 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
             item { SectionHeader("Top this month", "", {}) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(hits) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.play(hits, i) } } }
+                    itemsIndexed(hits) { i, t -> Box(Modifier.entrance(i)) { TrackTile(t) { vm.playFrom(hits, i) } } }
                 }
             }
         }
         item { SectionHeader("Trending now", "Play all", { vm.play(tracks, 0) }) }
         when {
-            tracks.isNotEmpty() -> itemsIndexed(tracks) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(tracks, i) } }
+            tracks.isNotEmpty() -> itemsIndexed(tracks) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.playFrom(tracks, i) } }
             loading -> items(6) { SkeletonRow() }
             else -> item {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -357,7 +357,7 @@ private fun AlbumTile(a: AlbumHit, selected: Boolean, modifier: Modifier = Modif
     Column(modifier.width(124.dp).bounceClick(onClick)) {
         Box(Modifier.then(if (selected) Modifier.border(2.dp, Accent, shape) else Modifier)) { Cover(a.image, 124, radius = 10) }
         Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-        Text(a.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (a.isAlbum) a.artist else "Playlist · ${a.artist}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -475,7 +475,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             }
             if (suggestions.isNotEmpty()) {
                 item { SectionTitle("Trending now") }
-                itemsIndexed(suggestions.take(10)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(suggestions.take(10), i) } }
+                itemsIndexed(suggestions.take(10)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.playFrom(suggestions.take(10), i) } }
             } else item { Column { repeat(4) { SkeletonRow() } } }
 
             item { SectionTitle("Browse all") }
@@ -541,7 +541,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             }
 
             if (albums.isNotEmpty()) {
-                item { SectionHeader("Album", "", {}) }
+                item { SectionHeader("Albums & Playlists", "", {}) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         itemsIndexed(albums) { i, a ->
@@ -550,7 +550,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                     }
                 }
                 if (albumSongs.isNotEmpty()) {
-                    item { SectionHeader("Album songs", "${albumSongs.size} ${if (albumSongs.size == 1) "song" else "songs"}", {}, link = false) }
+                    item { SectionHeader(if (shownAlbum?.isAlbum == false) "Playlist songs" else "Album songs", "${albumSongs.size} ${if (albumSongs.size == 1) "song" else "songs"}", {}, link = false) }
                     itemsIndexed(albumSongs) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(albumSongs, i) } }
                 }
             }
@@ -563,7 +563,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                         PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
                     }
                 }
-                itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
+                itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.playFrom(results, i) } }
             }
         }
         item { MadeBy() }

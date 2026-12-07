@@ -98,24 +98,27 @@ object AudiusApi {
         s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
 
     /**
-     * Higher = better. Every song reaching this point already contains the typed words, so the most played
-     * songs now win among the matches (an exact title still gets a bonus, but no longer beats a hit song).
+     * Higher = better. An exact title always beats a merely popular song; popularity only orders songs
+     * that match equally well (its weight is capped so it can never push an exact match down).
      */
     private fun score(t: Track, q: String, tokens: List<String>): Double {
         val title = norm(t.title)
-        val hay = "$title ${norm(t.artist)}"
+        val artist = norm(t.artist)
+        val hay = "$title $artist"
         var s = 0.0
         when {
-            title == q -> s += 60.0
-            title.startsWith(q) -> s += 45.0
-            title.contains(q) -> s += 35.0
-            hay.contains(q) -> s += 25.0
+            title == q -> s += 200.0
+            title.startsWith("$q ") -> s += 140.0
+            " $title ".contains(" $q ") -> s += 110.0
+            title.contains(q) -> s += 80.0
+            " $hay ".contains(" $q ") -> s += 60.0
         }
+        if (artist == q) s += 50.0
         val words = hay.split(" ")
         val matched = tokens.count { fuzzyHas(hay, words, it) }
         s += 25.0 * matched / tokens.size
         if (matched == tokens.size) s += 15.0
-        return s + kotlin.math.ln(1.0 + t.plays) * 5.0
+        return s + minOf(kotlin.math.ln(1.0 + t.plays) * 3.0, 40.0)
     }
 
     private fun edit(a: String, b: String): Int {
@@ -184,30 +187,67 @@ object AudiusApi {
         }
 
         val unique = pool.distinctBy { it.id }
-        val distinct = tokens.distinct()
 
         // 1) Songs whose title/artist contain the typed words in the same order ("pal pal" -> "Pal Pal Dil Ke Paas")
         val phraseHits = unique.filter { " ${norm(it.title)} ${norm(it.artist)} ".contains(" $q ") }
         // 2) Otherwise songs that contain every typed word (whole words, small typos allowed,
         //    the last word may still be half typed)
-        val result = phraseHits.ifEmpty { unique.filter { strictCount(it, distinct) == distinct.size } }
+        val result = phraseHits.ifEmpty { unique.filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) } }
         // Nothing real matched: show nothing instead of unrelated songs.
         result.sortedByDescending { score(it, q, tokens) }.take(60)
     }
 
-    /** Number of typed words found in the song. Only the last word may be a beginning of a word ("pal" for "palak"). */
-    private fun strictCount(t: Track, tokens: List<String>): Int =
-        strictCountText("${norm(t.title)} ${norm(t.artist)}", tokens)
-
-    private fun strictCountText(text: String, tokens: List<String>): Int {
-        val words = text.split(" ")
-        return tokens.withIndex().count { (i, token) ->
-            if (token in words) return@count true
-            if (i == tokens.lastIndex && words.any { it.startsWith(token) }) return@count true
-            if (token.length < 4) return@count false
-            val allowed = if (token.length >= 7) 2 else 1
-            words.any { w -> kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed }
+    /**
+     * True when every typed word is found in the text. Each typed word uses up one word of the text, so
+     * "pal pal" needs two words (it is no longer shrunk to a single "pal" that matches "Palak" or "Pallavi").
+     * Only the last typed word may be the beginning of a word (still being typed); small typos are allowed.
+     */
+    private fun matchesAll(text: String, tokens: List<String>): Boolean {
+        val words = text.split(" ").filter { it.isNotEmpty() }.toMutableList()
+        for ((i, token) in tokens.withIndex()) {
+            var idx = words.indexOfFirst { it == token }
+            if (idx < 0 && i == tokens.lastIndex) idx = words.indexOfFirst { it.startsWith(token) }
+            if (idx < 0 && token.length >= 4) {
+                val allowed = if (token.length >= 7) 2 else 1
+                idx = words.indexOfFirst { w -> kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed }
+            }
+            if (idx < 0) return false
+            words.removeAt(idx)
         }
+        return true
+    }
+
+
+    // ---------- Autoplay: songs that fit the song that is playing (no random mix) ----------
+
+    private fun tagList(t: Track): List<String> =
+        t.tags.split(",").map { norm(it) }.filter { it.length >= 3 && it !in setOf("music", "song", "songs", "new", "official") }
+
+    /**
+     * Songs similar to [base], best first and always in the same order:
+     * 1) more songs of the same artist (most played first), 2) Audius' own "related tracks",
+     * 3) songs with the same genre / tags, 4) only if still too few: the Indian mix when the song is Indian.
+     * Songs of another language than the playing one are skipped.
+     */
+    suspend fun similarTo(base: Track, limit: Int = 20): List<Track> = coroutineScope {
+        val baseArtist = norm(base.artist)
+        val related = async { runCatching { fetch("full/tracks/${base.id}/related", mapOf("limit" to "25")) }.getOrDefault(emptyList()) }
+        val sameArtist = async {
+            runCatching { search(base.artist.trim()) }.getOrDefault(emptyList())
+                .filter { norm(it.artist) == baseArtist }.sortedByDescending { it.plays }
+        }
+        val byTag = async {
+            val terms = (tagList(base).take(2) + listOf(base.genre).filter { it.isNotBlank() && !it.equals("all music", true) }).distinct().take(3)
+            terms.map { term ->
+                async { runCatching { fetch("tracks/search", mapOf("query" to term, "sort_method" to "popular", "limit" to "20")) }.getOrDefault(emptyList()) }
+            }.awaitAll().flatMap { it }
+        }
+        val ordered = sameArtist.await().take(4) + related.await() + byTag.await()
+        var out = ordered.filter { it.id != base.id }.distinctBy { it.id }
+        // Same language as the playing song (a Hindi song should not continue with an English one)
+        out = if (base.indian) out.filter { it.indian } else out
+        if (out.size < 6 && base.indian) out = (out + indiaExplore().filter { it.id != base.id }).distinctBy { it.id }
+        out.take(limit)
     }
 
     // ---------- Artists and albums for the Search screen ----------
@@ -216,28 +256,30 @@ object AudiusApi {
 
     /** Real artist accounts whose name matches the search, most followed first. */
     suspend fun searchArtists(raw: String): List<ArtistHit> {
-        val tokens = norm(raw).split(" ").filter { it.isNotBlank() }.distinct()
+        val tokens = norm(raw).split(" ").filter { it.isNotBlank() }
         if (tokens.isEmpty()) return emptyList()
         val body = rawGet("users/search", mapOf("query" to raw.trim(), "limit" to "20"))
         return json.decodeFromString<AudiusUsersResponse>(body).data
             .filter { it.name.isNotBlank() && it.trackCount > 0 }
-            .filter { strictCountText(norm(it.name), tokens) == tokens.size }
+            .filter { matchesAll(norm(it.name), tokens) }
             .sortedByDescending { it.followers }
             .take(8)
             .map { ArtistHit(it.name, art(it.picture), it.followers) }
     }
 
-    /** Albums whose name or artist matches the search, most played first. */
+    /** Albums AND playlists whose name or artist matches the search (albums first, then most played). */
     suspend fun searchAlbums(raw: String): List<AlbumHit> {
-        val tokens = norm(raw).split(" ").filter { it.isNotBlank() }.distinct()
+        val tokens = norm(raw).split(" ").filter { it.isNotBlank() }
         if (tokens.isEmpty()) return emptyList()
-        val body = rawGet("playlists/search", mapOf("query" to raw.trim(), "limit" to "20"))
+        val body = rawGet("playlists/search", mapOf("query" to raw.trim(), "limit" to "30"))
         return json.decodeFromString<AudiusPlaylistsResponse>(body).data
-            .filter { it.isAlbum && it.trackCount > 0 && it.id.isNotBlank() }
-            .filter { strictCountText("${norm(it.name)} ${norm(it.user.name)}", tokens) == tokens.size }
-            .sortedByDescending { it.plays }
-            .take(8)
-            .map { AlbumHit(it.id, it.name, it.user.name, art(it.artwork), it.trackCount) }
+            .filter { it.trackCount > 0 && it.id.isNotBlank() && it.name.isNotBlank() }
+            .filter { matchesAll("${norm(it.name)} ${norm(it.user.name)}", tokens) }
+            .sortedWith(compareByDescending<AudiusPlaylist> { norm(it.name) == norm(raw) }
+                .thenByDescending { it.isAlbum }
+                .thenByDescending { it.plays })
+            .take(10)
+            .map { AlbumHit(it.id, it.name, it.user.name, art(it.artwork), it.trackCount, it.isAlbum) }
     }
 
     /** The songs inside an album. */
@@ -419,6 +461,8 @@ object AudiusApi {
                         downloadAllowed = true,
                         plays = it.playCount,
                         indian = looksIndian(it),
+                        genre = it.genre.orEmpty(),
+                        tags = it.tags.orEmpty(),
                     )
                 }
         }
