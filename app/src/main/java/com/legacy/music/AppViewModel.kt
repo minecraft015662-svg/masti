@@ -11,6 +11,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -59,8 +60,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val home = MutableStateFlow<List<Track>>(emptyList())
     val homeLoading = MutableStateFlow(true)
     val results = MutableStateFlow<List<Track>>(emptyList())
-    /** Right songs/artists/albums from the iTunes catalogue (30-second previews). */
-    val previews = MutableStateFlow<List<Track>>(emptyList())
     val searching = MutableStateFlow(false)
     val hits = MutableStateFlow<List<Track>>(emptyList())
     val myPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
@@ -98,6 +97,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val newPlaylistRequest = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val queueList = MutableStateFlow<List<Track>>(emptyList())
     val queueIndex = MutableStateFlow(0)
+    /** Autoplay: when the queue is about to end, similar songs are added so the music never stops. */
+    val autoplay = MutableStateFlow(prefs.getBoolean("autoplay", true))
+    /** Ids of the songs that autoplay added (the full player shows them under "Autoplay"). */
+    val autoIds = MutableStateFlow<Set<String>>(emptySet())
+    /** The song that plays after the current one (follows shuffle) and the one before it. Shown beside the cover in the full player. */
+    val nextTrack = MutableStateFlow<Track?>(null)
+    val prevTrack = MutableStateFlow<Track?>(null)
+    private var autoJob: Job? = null
+    private var autoFor: String? = null
     private var sleepJob: Job? = null
     private var refreshJob: Job? = null
     private var searchJob: Job? = null
@@ -123,7 +131,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         recent.value = loadList("recent")
         myPlaylists.value = prefs.getString("my_playlists", null)?.let { runCatching { json.decodeFromString<List<Playlist>>(it) }.getOrNull() } ?: emptyList()
         // Show the last feed instantly while the new one loads
-        home.value = loadList("home_cache")
+        // (an older saved feed without the "indian" mark is dropped, so foreign songs from the old version never flash up)
+        home.value = loadList("home_cache").filter { it.indian }
         homeLoading.value = home.value.isEmpty()
         liked.value = loadList("liked")
         searchHistory.value = prefs.getString("search_history", "")!!.split("\n").filter { it.isNotBlank() }
@@ -313,14 +322,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Music ----------
     suspend fun loadHome() {
         homeLoading.value = true
-        runCatching { AudiusApi.india().ifEmpty { AudiusApi.trending() } }
+        runCatching { AudiusApi.india() }
             .onSuccess { home.value = it; saveList("home_cache", it) }
             .onFailure { if (home.value.isEmpty() && online.value) toast("Couldn't load songs. Check your internet connection.") }
         homeLoading.value = false
     }
 
     suspend fun loadHits() {
-        runCatching { AudiusApi.trending("month") }.onSuccess { hits.value = it }
+        runCatching { AudiusApi.indiaHits() }.onSuccess { hits.value = it }
     }
 
     fun retryHome() = viewModelScope.launch { loadHome(); loadHits(); loadExplore() }
@@ -328,7 +337,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Songs shown on the Search tab before the user types anything. */
     suspend fun loadExplore() {
         if (explore.value.isNotEmpty()) return
-        runCatching { AudiusApi.trending("week") }.onSuccess { explore.value = it }
+        runCatching { AudiusApi.indiaExplore() }.onSuccess { explore.value = it }
     }
 
     fun ensureExplore() = viewModelScope.launch { loadExplore() }
@@ -336,7 +345,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearResults() {
         searchJob?.cancel()
         results.value = emptyList()
-        previews.value = emptyList()
         searching.value = false
         lastQuery = ""
     }
@@ -358,25 +366,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val query = q.trim()
         if (query.isBlank()) return
         if (save) addHistory(query)
-        if (query == lastQuery && (results.value.isNotEmpty() || previews.value.isNotEmpty())) return
+        if (query == lastQuery && results.value.isNotEmpty()) return
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             searching.value = true
-            // Both searches run at the same time and the screen is updated ONCE with everything
-            val full = async { runCatching { AudiusApi.search(query) } }
-            val apple = async { runCatching { ItunesApi.search(query) } }
-            val r = full.await()
-            val p = apple.await().getOrDefault(emptyList())
+            val r = runCatching { AudiusApi.search(query) }
             // A newer search replaced this one: let it handle the results and the loading bar
             if (!isActive) return@launch
             lastQuery = query
-            previews.value = p
             r.onSuccess {
                 results.value = it
-                if (it.isEmpty() && p.isEmpty()) toast("No songs found for \"$query\".")
+                if (it.isEmpty()) toast("No songs found for \"$query\".")
             }.onFailure {
                 results.value = emptyList()
-                if (p.isEmpty()) toast("Search failed. Check your internet connection.")
+                toast("Search failed. Check your internet connection.")
             }
             searching.value = false
         }
@@ -396,6 +399,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (c.hasNextMediaItem()) {
                     toast(if (offline) "No internet: skipping songs that aren't downloaded." else "Couldn't play that song, skipping to the next one.")
                     c.seekToNext(); c.prepare(); c.play()
+                } else if (autoplay.value && !offline) {
+                    // Last song failed: let autoplay find more songs, then move on
+                    toast("Couldn't play that song, finding similar songs...")
+                    viewModelScope.launch {
+                        autoJob?.join()
+                        autoFor = null
+                        maybeAutoplay(c)
+                        autoJob?.join()
+                        if (c.hasNextMediaItem()) { c.seekToNext(); c.prepare(); c.play() }
+                    }
                 } else {
                     toast(if (offline) "You are offline. Only downloaded songs can play." else "Couldn't play that song. Check your internet connection.")
                 }
@@ -407,12 +420,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val m = p.currentMediaItem?.mediaMetadata
         val id = p.currentMediaItem?.mediaId
         queueIndex.value = p.currentMediaItemIndex
+        nextTrack.value = p.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { queue.getOrNull(it) }
+        prevTrack.value = p.previousMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let { queue.getOrNull(it) }
         nowPlaying.value = m?.let {
             Now(id ?: "", it.title?.toString() ?: "", it.artist?.toString() ?: "", it.artworkUri?.toString() ?: "", p.isPlaying)
         }
         if (id != null && id != lastId) {
             lastId = id
             queue.find { it.id == id }?.let { noteRecent(it) }
+        }
+        maybeAutoplay(p)
+    }
+
+    // ---------- Autoplay ----------
+    fun setAutoplay(on: Boolean) {
+        autoplay.value = on
+        prefs.edit().putBoolean("autoplay", on).apply()
+        toast(if (on) "Autoplay on: similar songs keep playing" else "Autoplay off")
+        if (on) controller?.let { autoFor = null; maybeAutoplay(it) }
+    }
+
+    /** Songs that fit the one that is playing: more by the same artist first, then the Indian mix. Offline: downloaded songs. */
+    private suspend fun autoplayCandidates(base: Track): List<Track> {
+        if (!online.value) return downloads.items.value.shuffled()
+        val same = runCatching { AudiusApi.search(base.artist.trim()) }.getOrDefault(emptyList())
+            .filter { it.id != base.id }.shuffled().take(5)
+        val mix = runCatching { AudiusApi.indiaExplore() }.getOrDefault(emptyList()).shuffled()
+        return (same + mix).distinctBy { it.id }
+    }
+
+    /**
+     * Called on every player event. When the song that plays is the last (or second last) one of the queue,
+     * similar songs are added to the end, so the next song starts by itself and the music never stops.
+     */
+    private fun maybeAutoplay(c: Player) {
+        if (!autoplay.value || c.mediaItemCount == 0 || c.repeatMode != Player.REPEAT_MODE_OFF) return
+        val lastOne = !c.hasNextMediaItem() || (!c.shuffleModeEnabled && c.currentMediaItemIndex >= c.mediaItemCount - 2)
+        if (!lastOne) return
+        val id = c.currentMediaItem?.mediaId ?: return
+        if (autoFor == id || autoJob?.isActive == true) return
+        val base = queue.getOrNull(c.currentMediaItemIndex) ?: return
+        autoFor = id
+        autoJob = viewModelScope.launch {
+            val have = queue.map { it.id }.toSet()
+            val fresh = autoplayCandidates(base).filter { it.id !in have }.take(15)
+            val ctl = controller ?: return@launch
+            if (fresh.isEmpty()) return@launch
+            val ended = ctl.playbackState == Player.STATE_ENDED
+            val firstNew = ctl.mediaItemCount
+            ctl.addMediaItems(fresh.map { resolve(it).toItem() })
+            queue = queue + fresh
+            queueList.value = queue
+            autoIds.update { it + fresh.map { t -> t.id } }
+            // The last song already finished while we were searching: start the first new one
+            if (ended) { ctl.seekTo(firstNew, 0L); ctl.prepare(); ctl.play() }
         }
     }
 
@@ -464,6 +525,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) return
         queue = list
         queueList.value = list
+        autoIds.value = emptySet()
+        autoFor = null
         c.setMediaItems(list.map { resolve(it).toItem() }, index.coerceIn(0, list.lastIndex), 0L)
         c.prepare(); c.play()
     }
@@ -569,6 +632,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePlay() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNext() }
+    /** Really goes to the next / previous SONG (the Previous button restarts the song after 3 seconds). */
+    fun nextSong() { controller?.let { it.seekToNextMediaItem(); it.play() } }
+    fun prevSong() { controller?.let { it.seekToPreviousMediaItem(); it.play() } }
     fun prev() { controller?.seekToPrevious() }
 
     // ---------- Downloads (Premium only) ----------

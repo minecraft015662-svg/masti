@@ -40,8 +40,10 @@ data class Track(
     // Only for downloaded songs (files stored on the device)
     val localAudio: String? = null,
     val localImage: String? = null,
-    // Album name (only filled for songs found through the iTunes search)
+    // Album name (kept so older saved lists still load)
     val album: String = "",
+    // true when the song looks Indian (Hindi / Punjabi / Bollywood ...). Home and the Search landing only show these.
+    val indian: Boolean = false,
 )
 
 /**
@@ -52,8 +54,8 @@ data class Track(
 fun Track.playUrl(): String =
     localAudio ?: if (audioUrl.contains("/v1/tracks/$id/stream")) AudiusApi.streamUrl(id) else audioUrl
 
-/** Old 30-second preview tracks from the previous version are hidden everywhere. */
-fun Track.isOldPreview(): Boolean = id.startsWith("it_")
+/** 30-second preview tracks from older versions (ids it_ and itn_) are hidden everywhere. */
+fun Track.isOldPreview(): Boolean = id.startsWith("it_") || id.startsWith("itn_")
 
 @Serializable
 data class Playlist(

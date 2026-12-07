@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -33,6 +34,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -52,6 +54,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -73,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 val Accent = Color(0xFF4D8DFF)
 val Accent2 = Color(0xFF8B5CF6)
@@ -479,9 +483,29 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
         val n = now ?: return@AnimatedVisibility
         val isLiked = liked.any { it.id == n.id }
         val progress = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+        // Swipe the mini player left for the next song or right for the previous one
+        val shift = remember { Animatable(0f) }
+        val scope = rememberCoroutineScope()
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                .graphicsLayer { translationX = shift.value }
                 .clip(RoundedCornerShape(16.dp)).background(Color(0xFF8A8A8E).copy(alpha = .94f))
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dx ->
+                            change.consume()
+                            scope.launch { shift.snapTo((shift.value + dx * 0.6f).coerceIn(-240f, 240f)) }
+                        },
+                        onDragEnd = {
+                            val x = shift.value
+                            scope.launch {
+                                if (x < -100f) vm.nextSong() else if (x > 100f) vm.prevSong()
+                                shift.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium))
+                            }
+                        },
+                        onDragCancel = { scope.launch { shift.animateTo(0f, spring()) } },
+                    )
+                }
                 .clickable(onClick = onOpen),
         ) {
           CompositionLocalProvider(LocalContentColor provides Color.White) {

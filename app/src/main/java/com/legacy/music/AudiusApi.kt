@@ -20,7 +20,7 @@ private data class AudiusResponse(val data: List<AudiusTrack> = emptyList())
 private data class AudiusHosts(val data: List<String> = emptyList())
 
 @Serializable
-private data class AudiusUser(val name: String = "")
+private data class AudiusUser(val name: String = "", val location: String? = null)
 
 @Serializable
 private data class AudiusArtwork(
@@ -37,6 +37,8 @@ private data class AudiusTrack(
     val artwork: AudiusArtwork? = null,
     @SerialName("is_streamable") val isStreamable: Boolean = true,
     @SerialName("play_count") val playCount: Long = 0,
+    val genre: String? = null,
+    val tags: String? = null,
 )
 
 /**
@@ -176,23 +178,85 @@ object AudiusApi {
         }
     }
 
-    /** Indian feed: a mix of Hindi, Punjabi, Bollywood, desi hip hop and more. */
-    suspend fun india(): List<Track> = coroutineScope {
-        val queries = listOf("hindi", "punjabi", "bollywood", "desi hip hop", "bhojpuri", "tamil", "telugu")
-        val lists = queries.map { q ->
+    // ---------- Indian-only feeds (Home, Search landing, autoplay) ----------
+    // Typed searches are NOT filtered: if you search for a foreign song it still shows up.
+
+    private val indianScripts = Regex("[\u0900-\u0D7F]") // Devanagari, Bengali, Gurmukhi, Gujarati, Tamil, Telugu, Kannada, Malayalam
+
+    private val indianWords = setOf(
+        "hindi", "punjabi", "bollywood", "desi", "bhojpuri", "haryanvi", "rajasthani", "marathi", "gujarati", "bengali",
+        "tamil", "telugu", "kannada", "malayalam", "indian", "india", "ghazal", "qawwali", "bhajan", "aarti", "mantra",
+        "kirtan", "sufi", "dil", "pyar", "pyaar", "ishq", "ishk", "mohabbat", "zindagi", "jaan", "sanam", "sajna", "sajan",
+        "yaar", "dosti", "nahi", "nahin", "kyun", "tujhe", "tujhse", "tumhe", "aaj", "raat", "jatt", "jatti", "munda",
+        "kudi", "gabru", "sohna", "sohni", "bewafa", "judaai", "judai", "channa", "mahiya", "saiyaara", "kesariya",
+    )
+
+    private val indianPlaces = listOf(
+        "india", "delhi", "mumbai", "bombay", "kolkata", "chennai", "bangalore", "bengaluru", "hyderabad", "pune", "jaipur",
+        "lucknow", "chandigarh", "punjab", "haryana", "gujarat", "kerala", "jammu", "kashmir", "uttar pradesh", "maharashtra",
+        "bihar", "rajasthan", "ludhiana", "amritsar", "noida", "gurgaon", "gurugram", "bareilly",
+    )
+
+    private val indianArtists = listOf(
+        "arijit", "diljit", "moose wala", "moosewala", "ap dhillon", "karan aujla", "badshah", "honey singh", "yo yo honey",
+        "raftaar", "emiway", "jubin nautiyal", "neha kakkar", "shreya ghoshal", "sonu nigam", "rahman", "pritam", "b praak",
+        "guru randhawa", "darshan raval", "armaan malik", "atif aslam", "rahat fateh", "nusrat fateh", "kishore kumar",
+        "lata mangeshkar", "mohammed rafi", "mohd rafi", "asha bhosle", "mika singh", "sunidhi", "vishal mishra", "tony kakkar",
+        "jassie gill", "ammy virk", "amrinder gill", "gippy grewal", "jasmine sandlas", "mc stan", "seedhe maut", "krsna",
+        "hardy sandhu", "babbu maan", "gurdas maan", "udit narayan", "kumar sanu", "alka yagnik", "mohit chauhan", "papon",
+        "amit trivedi", "shankar mahadevan", "prateek kuhad", "ritviz", "stebin ben", "payal dev", "kaka", "shubh", "ikka",
+    )
+
+    /** True when the song looks Indian: Indian script, Indian language words / tags, an Indian place or a known Indian artist. */
+    private fun looksIndian(t: AudiusTrack): Boolean {
+        val raw = "${t.title} ${t.user.name} ${t.tags.orEmpty()} ${t.genre.orEmpty()}"
+        if (indianScripts.containsMatchIn(raw)) return true
+        val hay = " ${norm(raw)} "
+        if (indianArtists.any { hay.contains(" $it ") }) return true
+        if (hay.split(" ").any { it in indianWords }) return true
+        // Whole words only, so "Indiana" is not mistaken for "India"
+        val place = " ${norm(t.user.location.orEmpty())} "
+        return place.isNotBlank() && indianPlaces.any { place.contains(" $it ") }
+    }
+
+    private val languageTerms = listOf("hindi", "punjabi", "bollywood", "desi hip hop", "bhojpuri", "haryanvi", "hindi lofi", "tamil", "telugu")
+    private val hitTerms = listOf(
+        "arijit singh", "diljit dosanjh", "sidhu moose wala", "ap dhillon", "karan aujla", "badshah", "honey singh",
+        "jubin nautiyal", "neha kakkar", "b praak", "guru randhawa", "divine",
+    )
+    private val exploreTerms = listOf(
+        "bollywood hits", "punjabi hits", "hindi songs", "hindi lofi", "desi hip hop", "romantic hindi", "arijit singh", "sidhu moose wala",
+    )
+
+    /** Searches every term at the same time, keeps only the Indian songs and mixes the lists so no artist or language takes over. */
+    private suspend fun indianMix(terms: List<String>, total: Int): List<Track> = coroutineScope {
+        val raw = terms.map { q ->
             async {
-                runCatching { fetch("tracks/search", mapOf("query" to q, "sort_method" to "popular")) }
+                runCatching { fetch("tracks/search", mapOf("query" to q, "sort_method" to "popular", "limit" to "20")) }
                     .getOrDefault(emptyList())
             }
         }.awaitAll()
-        val out = ArrayList<Track>()
-        var i = 0
-        while (out.size < 40 && lists.any { i < it.size }) {
-            lists.forEach { l -> l.getOrNull(i)?.let { out.add(it) } }
-            i++
+        fun mix(lists: List<List<Track>>): List<Track> {
+            val out = ArrayList<Track>()
+            var i = 0
+            while (out.size < total * 2 && lists.any { i < it.size }) {
+                lists.forEach { l -> l.getOrNull(i)?.let { out.add(it) } }
+                i++
+            }
+            return out.distinctBy { it.id }.take(total)
         }
-        out.distinctBy { it.id }
+        // If the filter removed everything (for example the API changed), still show the songs of the Indian search words
+        mix(raw.map { l -> l.filter { it.indian } }).ifEmpty { mix(raw) }
     }
+
+    /** Home feed. */
+    suspend fun india(): List<Track> = indianMix(languageTerms, 40)
+
+    /** "Top this month" on Home. */
+    suspend fun indiaHits(): List<Track> = indianMix(hitTerms, 30)
+
+    /** "Trending now" on the Search tab (before typing) and the source of autoplay songs. */
+    suspend fun indiaExplore(): List<Track> = indianMix(exploreTerms, 40)
 
     // Short memory cache: the same list is not downloaded again for 5 minutes (faster Home and Search)
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Track>>>()
@@ -267,6 +331,7 @@ object AudiusApi {
                         downloadUrl = stream,
                         downloadAllowed = true,
                         plays = it.playCount,
+                        indian = looksIndian(it),
                     )
                 }
         }

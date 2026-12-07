@@ -12,8 +12,8 @@ android {
         applicationId = "com.legacy.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
@@ -35,6 +35,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-gif:2.7.0")
+    // Picks the main colour of the album cover for the full player
+    implementation("androidx.palette:palette-ktx:1.0.0")
 
     val media3 = "1.4.1"
     implementation("androidx.media3:media3-exoplayer:$media3")

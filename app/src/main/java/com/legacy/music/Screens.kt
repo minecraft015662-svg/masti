@@ -156,6 +156,38 @@ private fun OfflineHome(vm: AppViewModel) {
     }
 }
 
+/** Two-column grid of songs you can start with one tap (the song that plays is highlighted). */
+@Composable
+private fun QuickPicks(vm: AppViewModel, list: List<Track>) {
+    val now by vm.nowPlaying.collectAsState()
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        list.take(6).chunked(2).forEachIndexed { r, pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEachIndexed { c, t ->
+                    val index = r * 2 + c
+                    val current = now?.id == t.id
+                    val bg by animateColorAsState(
+                        if (current) Accent.copy(alpha = .22f) else MaterialTheme.colorScheme.onBackground.copy(alpha = .07f),
+                        tween(300), label = "quickBg",
+                    )
+                    Row(
+                        Modifier.weight(1f).entrance(index).clip(RoundedCornerShape(10.dp)).background(bg).bounceClick { vm.play(list, index) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Cover(t.localImage ?: t.image, 52, radius = 0)
+                        Text(
+                            t.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (current) Accent else Color.Unspecified, modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                        )
+                        if (current) EqBars(now?.isPlaying == true, Modifier.padding(end = 10.dp))
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
 @Composable
 fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit = {}) {
     val tracks by vm.home.collectAsState()
@@ -205,6 +237,8 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
                 Icon(Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(30.dp).pulse(amount = 0.15f))
             }
         }
+        val picks = (recent + tracks).distinctBy { it.id }
+        if (picks.size >= 2) item { QuickPicks(vm, picks) }
         if (recent.isNotEmpty()) {
             item { SectionHeader("Recently played", "Clear", { vm.clearRecent() }, icon = Icons.Default.Schedule) }
             item {
@@ -299,9 +333,6 @@ private fun GenreCard(g: Genre, index: Int, modifier: Modifier = Modifier, onCli
 @Composable
 fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val results by vm.results.collectAsState()
-    val previews by vm.previews.collectAsState()
-    var selAlbum by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(previews) { selAlbum = null }
     val searching by vm.searching.collectAsState()
     val recent by vm.recent.collectAsState()
     val history by vm.searchHistory.collectAsState()
@@ -406,8 +437,8 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 }
             }
         } else {
-            // ----- Results: Artist, Album, Album songs, then the full-length songs -----
-            val hasAny = results.isNotEmpty() || previews.isNotEmpty()
+            // ----- Results: Artists, then the full-length songs -----
+            val hasAny = results.isNotEmpty()
             if (searching && !hasAny) items(5) { SkeletonRow() }
             if (!searching && !hasAny) item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -420,11 +451,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 }
             }
             if (hasAny) {
-                val everything = previews + results
-                val artists = everything.groupBy { it.artist }.entries.take(8)
-                val albums = previews.filter { it.album.isNotBlank() }.groupBy { it.album }.entries.take(8)
-                val activeAlbum = selAlbum ?: albums.firstOrNull()?.key
-                val albumSongs = previews.filter { it.album == activeAlbum }
+                val artists = results.groupBy { it.artist }.entries.take(8)
 
                 item { SectionHeader("Artist", "", {}) }
                 item {
@@ -458,31 +485,8 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                         }
                     }
                 }
-                if (albums.isNotEmpty()) {
-                    item { SectionHeader("Album", "", {}) }
-                    item {
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            itemsIndexed(albums) { i, (name, songs) ->
-                                val sel = name == activeAlbum
-                                val borderColor by animateColorAsState(if (sel) Accent else Color.Transparent, tween(250), label = "albumBorder")
-                                Column(Modifier.width(120.dp).entrance(i).bounceClick { selAlbum = name }) {
-                                    Box(Modifier.clip(RoundedCornerShape(10.dp)).border(2.dp, borderColor, RoundedCornerShape(10.dp))) {
-                                        Cover(songs.first().image, 120, radius = 10)
-                                    }
-                                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-                                    Text(songs.first().artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
-                    item { SectionHeader("Album songs", "30 sec previews", {}, link = false) }
-                    itemsIndexed(albumSongs) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(albumSongs, i) } }
-                } else if (previews.isNotEmpty()) {
-                    item { SectionHeader("Songs", "30 sec previews", {}, link = false) }
-                    itemsIndexed(previews) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(previews, i) } }
-                }
                 if (results.isNotEmpty()) {
-                    item { SectionHeader("Full songs", "${results.size} ${if (results.size == 1) "song" else "songs"}", {}, link = false) }
+                    item { SectionHeader("Songs", "${results.size} ${if (results.size == 1) "song" else "songs"}", {}, link = false) }
                     item {
                         Row(Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
@@ -813,6 +817,7 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val weekPlays by vm.weekPlays.collectAsState()
     val topArtist by vm.topArtist.collectAsState()
     val vibration by vm.vibration.collectAsState()
+    val autoplay by vm.autoplay.collectAsState()
     val followed by vm.following.collectAsState()
     val theme by vm.theme.collectAsState()
     val p = me
@@ -882,6 +887,13 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             SettingsCard(Modifier.entrance(2)) {
                 Text("Look & feel", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Segmented(listOf("Auto", "Dark", "White", "AMOLED"), theme) { vm.setTheme(it) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Autoplay", fontWeight = FontWeight.Medium)
+                        Text("When your songs end, similar songs keep playing.", color = Muted, fontSize = 12.sp)
+                    }
+                    Switch(autoplay, { vm.setAutoplay(it) })
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Vibration feedback", fontWeight = FontWeight.Medium)

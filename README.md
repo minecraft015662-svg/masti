@@ -16,6 +16,12 @@
 - Offline mode: a "You are offline" banner, the Home tab switches to your downloaded songs, Search finds downloaded songs, songs that are not downloaded are skipped
 - Downloaded songs play from the phone (fixed: local files are now read by the player's file data source)
 - You tab: stats (plays this week / in total, liked, downloads, top artist), vibration feedback switch, downloads storage used
+- **Only full songs**: the 30-second previews (iTunes) are gone. Every song is a full-length stream from Audius
+- **Home and the Search landing show Indian songs only** (Hindi, Punjabi, Bollywood, desi hip hop, Bhojpuri, Haryanvi, Tamil, Telugu ...). Songs from other countries show up only when you type a search for them
+- **Autoplay**: when the queue is about to end, similar songs (same artist first, then the Indian mix; downloaded songs when offline) are added, so the next song starts by itself. Switch it on/off in the full player or in the You tab
+- **Full player**: the playing cover is in the middle and the previous / next song's cover peeks in from the sides. Swipe the cover left / right (or tap a side cover) to change the song. An "Up next" card shows the next song, and the glow and background take the main colour of the cover
+- Mini player: swipe it left / right to change the song
+- Home: "Quick picks" grid for one-tap playing
 - Smooth animations: animated screen transitions, bouncy press feedback, staggered list entrances, loading skeletons, equalizer bars on the playing song, animated mini player and full player
 
 ## Setup (10 minutes)
