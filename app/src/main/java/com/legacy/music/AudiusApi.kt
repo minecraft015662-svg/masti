@@ -153,16 +153,27 @@ object AudiusApi {
         }
 
         val unique = pool.distinctBy { it.id }
-        // A song must contain most of the typed words. If nothing does, show NOTHING instead of
-        // unrelated songs from other artists / countries.
-        val need = when {
-            tokens.size <= 1 -> 1
-            tokens.size == 2 -> 2
-            else -> kotlin.math.ceil(tokens.size * 0.6).toInt()
+        val distinct = tokens.distinct()
+
+        // 1) Songs whose title/artist contain the typed words in the same order ("pal pal" -> "Pal Pal Dil Ke Paas")
+        val phraseHits = unique.filter { " ${norm(it.title)} ${norm(it.artist)} ".contains(" $q ") }
+        // 2) Otherwise songs that contain every typed word (whole words, small typos allowed,
+        //    the last word may still be half typed)
+        val result = phraseHits.ifEmpty { unique.filter { strictCount(it, distinct) == distinct.size } }
+        // Nothing real matched: show nothing instead of unrelated songs.
+        result.sortedByDescending { score(it, q, tokens) }.take(60)
+    }
+
+    /** Number of typed words found in the song. Only the last word may be a beginning of a word ("pal" for "palak"). */
+    private fun strictCount(t: Track, tokens: List<String>): Int {
+        val words = "${norm(t.title)} ${norm(t.artist)}".split(" ")
+        return tokens.withIndex().count { (i, token) ->
+            if (token in words) return@count true
+            if (i == tokens.lastIndex && words.any { it.startsWith(token) }) return@count true
+            if (token.length < 4) return@count false
+            val allowed = if (token.length >= 7) 2 else 1
+            words.any { w -> kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed }
         }
-        unique.filter { matchedTokens(it, tokens) >= need }
-            .sortedByDescending { score(it, q, tokens) }
-            .take(60)
     }
 
     /** Indian feed: a mix of Hindi, Punjabi, Bollywood, desi hip hop and more. */
