@@ -144,6 +144,7 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
         label = "artScale",
     )
 
+    val mood by animateColorAsState(moodColor(n.id), tween(900), label = "mood")
     Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0A))) {
         Crossfade(targetState = n.image, animationSpec = tween(700), label = "playerBg") { img ->
             AsyncImage(
@@ -152,6 +153,7 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
             )
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .35f), Color(0xFF0A0A0A)))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(mood.copy(alpha = .28f), Color.Transparent))))
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                 item {
@@ -179,6 +181,8 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
                     }
                 }
                 item {
+                  Column {
+                    Visualizer(n.isPlaying, Modifier.padding(horizontal = 40.dp, vertical = 4.dp))
                     Row(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             AnimatedContent(
@@ -193,6 +197,7 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
                         }
                         LikeButton(isLiked, size = 30, idleTint = Color.White) { vm.likeCurrent() }
                     }
+                  }
                 }
                 item {
                     Column {
@@ -202,6 +207,9 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
                             onValueChangeFinished = { drag?.let { vm.seekTo((it * dur).toLong()) }; drag = null },
                             enabled = dur > 0,
                             modifier = Modifier.padding(horizontal = 12.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .22f),
+                            ),
                         )
                         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                             Text(fmt(if (drag != null) (progress * dur).toLong() else pos), color = Muted, fontSize = 12.sp)
@@ -214,7 +222,7 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         IconButton({ vm.toggleShuffle() }) { Icon(Icons.Default.Shuffle, "Shuffle", tint = tint(shuffle)) }
                         IconButton({ vm.prev() }) { Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(36.dp)) }
-                        Box(Modifier.size(76.dp).clip(CircleShape).background(Color.White).bounceClick { vm.togglePlay() }, Alignment.Center) {
+                        Box(Modifier.size(76.dp).pulse(active = n.isPlaying, amount = 0.05f).clip(CircleShape).background(Color.White).bounceClick { vm.togglePlay() }, Alignment.Center) {
                             AnimatedContent(
                                 targetState = n.isPlaying,
                                 transitionSpec = { (scaleIn(tween(200)) + fadeIn(tween(200))) togetherWith (scaleOut(tween(120)) + fadeOut(tween(120))) },

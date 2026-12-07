@@ -292,14 +292,15 @@ fun LoginScreen(vm: AppViewModel) {
 
 /** Soft colour glow at the top of every tab that slowly changes between the two accent colours. */
 @Composable
-fun AmbientGlow() {
+fun AmbientGlow(seed: String? = null) {
+    val base by animateColorAsState(moodColor(seed), tween(1200), label = "mood")
     val t = rememberInfiniteTransition(label = "ambient")
     val f by t.animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(7000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "ambientF",
     )
-    val c = androidx.compose.ui.graphics.lerp(Accent, Accent2, f)
-    Box(Modifier.fillMaxWidth().height(240.dp).background(Brush.verticalGradient(listOf(c.copy(alpha = .20f), Color.Transparent))))
+    val c = androidx.compose.ui.graphics.lerp(base, Accent2, f * 0.5f)
+    Box(Modifier.fillMaxWidth().height(260.dp).background(Brush.verticalGradient(listOf(c.copy(alpha = .26f), Color.Transparent))))
 }
 
 /** Compact bottom bar: animated colour, bouncy icon and a small indicator line on the selected tab. */
@@ -377,7 +378,7 @@ fun MainScreen(vm: AppViewModel) {
         Column(Modifier.padding(pad).fillMaxSize()) {
         OfflineBanner(vm)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            AmbientGlow()
+            AmbientGlow(hasSong?.id)
             AnimatedContent(
                 targetState = ScreenKey(tab, overlay),
                 transitionSpec = {
@@ -452,7 +453,10 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
         ) {
           CompositionLocalProvider(LocalContentColor provides Color.White) {
             Row(Modifier.padding(start = 6.dp, end = 0.dp, top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(n.image, 38, radius = 6)
+                val coverScale by animateFloatAsState(
+                    if (n.isPlaying) 1f else 0.9f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow), label = "miniCover",
+                )
+                Box(Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) { Cover(n.image, 38, radius = 6) }
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     AnimatedContent(
                         targetState = n.title,
@@ -504,24 +508,33 @@ fun Cover(url: String?, size: Int, radius: Int = 8) {
         ) { Icon(Icons.Default.MusicNote, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size((size / 2).dp)) }
         return
     }
-    AsyncImage(
-        model = rememberImageRequest(url, size), contentDescription = null, contentScale = ContentScale.Crop,
-        modifier = Modifier.size(size.dp).clip(RoundedCornerShape(radius.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-    )
+    Box(
+        Modifier.size(size.dp).clip(RoundedCornerShape(radius.dp))
+            .background(Brush.linearGradient(listOf(moodColor(url).copy(alpha = .45f), Accent2.copy(alpha = .35f)))),
+        Alignment.Center,
+    ) {
+        Icon(Icons.Default.MusicNote, null, tint = Color.White.copy(alpha = .5f), modifier = Modifier.size((size / 2).dp))
+        AsyncImage(
+            model = rememberImageRequest(url, size), contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
 }
 
 /** Profile photo. Premium users get a green ring around it. */
 @Composable
 fun Avatar(url: String?, size: Int, premium: Boolean) {
     val ring = if (premium) 3 else 0
-    Box(
-        Modifier.size(size.dp).clip(CircleShape)
-            .then(if (premium) Modifier.background(PremiumGreen) else Modifier)
-            .padding(ring.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
-    ) {
+    Box(Modifier.size(size.dp)) {
+        if (premium) {
+            Box(
+                Modifier.matchParentSize().spin(4000).clip(CircleShape)
+                    .background(Brush.sweepGradient(listOf(PremiumGreen, Accent, Accent2, PremiumGreen))),
+            )
+        }
         AsyncImage(
             model = rememberImageRequest(url, size), contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(ring.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
         )
     }
 }
@@ -613,8 +626,10 @@ fun TrackRow(
     val isCurrent = now?.id == t.id
     var menu by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
+    val rowBg by animateColorAsState(if (isCurrent) Accent.copy(alpha = .12f) else Color.Transparent, tween(350), label = "rowBg")
     Row(
-        modifier.fillMaxWidth().bounceClick(onPlay).padding(horizontal = 16.dp, vertical = 5.dp),
+        modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(12.dp)).background(rowBg)
+            .bounceClick(onPlay).padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(t.localImage ?: t.image, 44, radius = 6)

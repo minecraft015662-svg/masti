@@ -1,5 +1,9 @@
 package com.legacy.music
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -289,6 +293,90 @@ fun LikeButton(liked: Boolean, size: Int = 24, idleTint: Color = LocalContentCol
             if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Like",
             tint = if (liked) Accent else idleTint,
             modifier = Modifier.size(size.dp).graphicsLayer { scaleX = scale.value; scaleY = scale.value },
+        )
+    }
+}
+
+
+// ======================= Extra effects =======================
+
+/** A colour that belongs to a song (same song = same colour). Used for the glow that follows the music. */
+fun moodColor(seed: String?): Color {
+    if (seed.isNullOrBlank()) return Accent
+    val hue = ((seed.hashCode() and 0x7fffffff) % 360).toFloat()
+    return Color.hsv(hue, 0.6f, 0.95f)
+}
+
+/** Slow zoom in and out (Ken Burns). Put it on an image inside a clipped parent. */
+@Composable
+fun Modifier.kenBurns(): Modifier {
+    val t = rememberInfiniteTransition(label = "kenBurns")
+    val s by t.animateFloat(
+        initialValue = 1f, targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(tween(14000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "kenBurnsScale",
+    )
+    return this.graphicsLayer { scaleX = s; scaleY = s }
+}
+
+/** Gentle heartbeat. */
+@Composable
+fun Modifier.pulse(active: Boolean = true, amount: Float = 0.12f): Modifier {
+    val t = rememberInfiniteTransition(label = "pulse")
+    val s by t.animateFloat(
+        initialValue = 1f, targetValue = 1f + amount,
+        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulseScale",
+    )
+    val v = if (active) s else 1f
+    return this.graphicsLayer { scaleX = v; scaleY = v }
+}
+
+/** Slow endless rotation. */
+@Composable
+fun Modifier.spin(durationMs: Int = 6000): Modifier {
+    val t = rememberInfiniteTransition(label = "spin")
+    val a by t.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMs, easing = LinearEasing)), label = "spinAngle",
+    )
+    return this.graphicsLayer { rotationZ = a }
+}
+
+/** Dancing bars. They move while the music plays and sink down when it is paused. */
+@Composable
+fun Visualizer(playing: Boolean, modifier: Modifier = Modifier, bars: Int = 32) {
+    val t = rememberInfiniteTransition(label = "viz")
+    val phase by t.animateFloat(
+        initialValue = 0f, targetValue = 6.2831855f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "vizPhase",
+    )
+    val amp by animateFloatAsState(if (playing) 1f else 0f, tween(500), label = "vizAmp")
+    Canvas(modifier.fillMaxWidth().height(36.dp)) {
+        val gap = 4.dp.toPx()
+        val bw = (size.width - gap * (bars - 1)) / bars
+        for (i in 0 until bars) {
+            val wave = (kotlin.math.sin(phase + i * 0.45f) * 0.5f + 0.5f) * (kotlin.math.sin(phase * 2f + i * 0.9f) * 0.3f + 0.7f)
+            val hgt = size.height * (0.1f + 0.9f * wave * amp)
+            drawRoundRect(
+                Brush.verticalGradient(listOf(Accent2, Accent), startY = size.height - hgt, endY = size.height),
+                topLeft = Offset(i * (bw + gap), size.height - hgt), size = Size(bw, hgt),
+                cornerRadius = CornerRadius(bw / 2f, bw / 2f),
+            )
+        }
+    }
+}
+
+/** Thin moving gradient line shown while something is loading. */
+@Composable
+fun GradientLoader(modifier: Modifier = Modifier) {
+    val t = rememberInfiniteTransition(label = "loader")
+    val p by t.animateFloat(
+        initialValue = -0.35f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "loaderP",
+    )
+    BoxWithConstraints(modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .08f))) {
+        Box(
+            Modifier.offset(x = maxWidth * p).width(maxWidth * 0.35f).height(3.dp).clip(RoundedCornerShape(2.dp))
+                .background(Brush.horizontalGradient(listOf(Accent, Accent2))),
         )
     }
 }

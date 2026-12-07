@@ -1,5 +1,9 @@
 package com.legacy.music
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -83,7 +87,7 @@ private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
     ) {
         val img = p.bgUrl.ifBlank { p.coverUrl }
         if (img.isNotBlank()) {
-            AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(model = img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().kenBurns())
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)))
         Row(Modifier.fillMaxSize().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -175,7 +179,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(Modifier.width(6.dp))
-                Icon(Icons.Default.AutoAwesome, null, tint = GoldTick, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.AutoAwesome, null, tint = GoldTick, modifier = Modifier.size(18.dp).spin(6000))
             }
         }
         if (cfg.announcement.isNotBlank()) item {
@@ -198,7 +202,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
                     Text("Daily Mix", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     Text("${vm.mixCount()} songs you love • tap to play", color = Color.White.copy(alpha = .6f), fontSize = 12.sp)
                 }
-                Icon(Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(30.dp))
+                Icon(Icons.Default.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(30.dp).pulse(amount = 0.15f))
             }
         }
         if (recent.isNotEmpty()) {
@@ -343,7 +347,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         }
         item {
             AnimatedVisibility(searching, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                GradientLoader(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
         }
 
@@ -414,10 +418,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             if (results.isNotEmpty()) {
                 item {
                     Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${results.size} songs", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        FilledTonalButton({ vm.play(results, 0) }) { Icon(Icons.Default.PlayArrow, null); Text(" Play all") }
+                        Text("${results.size} ${if (results.size == 1) "song" else "songs"}", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
                         Spacer(Modifier.width(8.dp))
-                        OutlinedButton({ vm.shufflePlay(results) }) { Icon(Icons.Default.Shuffle, null); Text(" Shuffle") }
+                        PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
                     }
                 }
             }
@@ -434,10 +438,18 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                                 Avatar(songs.first().image, 32, false)
                                 Column(Modifier.padding(start = 8.dp).widthIn(max = 150.dp)) {
                                     Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text("${songs.size} songs", color = Muted, fontSize = 11.sp)
+                                    Text("${songs.size} ${if (songs.size == 1) "song" else "songs"}", color = Muted, fontSize = 11.sp)
                                 }
+                                val fol = name in following
+                                val starScale by animateFloatAsState(
+                                    if (fol) 1.25f else 1f, spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessMedium), label = "star",
+                                )
+                                val starColor by animateColorAsState(if (fol) GoldTick else Accent, tween(250), label = "starColor")
                                 IconButton({ vm.toggleFollow(name) }, Modifier.size(32.dp)) {
-                                    Icon(if (name in following) Icons.Default.Star else Icons.Default.StarBorder, "Follow", tint = Accent, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        if (fol) Icons.Default.Star else Icons.Default.StarBorder, "Follow", tint = starColor,
+                                        modifier = Modifier.size(20.dp).graphicsLayer { scaleX = starScale; scaleY = starScale },
+                                    )
                                 }
                             }
                         }
@@ -454,7 +466,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
 private fun LibRow(brush: Brush, icon: ImageVector, title: String, sub: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(modifier.fillMaxWidth().bounceClick(onClick).padding(16.dp, 5.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(brush), Alignment.Center) {
-            Icon(icon, null, tint = Color.White)
+            Icon(icon, null, tint = Color.White, modifier = Modifier.pulse(amount = 0.1f))
         }
         Column(Modifier.padding(start = 14.dp)) {
             Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp)
@@ -585,10 +597,10 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
-            Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().clipToBounds()) {
                 // Banner photo that fades into the page background
                 if (hasBg) {
-                    AsyncImage(model = p.bgUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    AsyncImage(model = p.bgUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().kenBurns())
                     Box(
                         Modifier.matchParentSize().background(
                             Brush.verticalGradient(listOf(Color.Black.copy(alpha = .15f), Color.Black.copy(alpha = .4f), pageColor)),
