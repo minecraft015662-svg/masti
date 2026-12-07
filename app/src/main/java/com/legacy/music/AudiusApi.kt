@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -66,6 +68,8 @@ private data class AudiusTrack(
     val genre: String? = null,
     val tags: String? = null,
     val duration: Int = 0,
+    @SerialName("release_date") val releaseDate: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
 )
 
 /**
@@ -267,6 +271,9 @@ object AudiusApi {
 
     private fun hitKey(h: CatalogHit) = cleanTitle(h.title) + "|" + phonWords(norm(h.artist))
 
+    private fun queryOf(h: CatalogHit) =
+        "${h.title.substringBefore("(").substringBefore(" - ").trim()} ${h.artist.substringBefore(",").substringBefore("&").trim()}"
+
     /** A catalog song and an Audius track are the same song when the title and at least one artist word agree. */
     private fun catMatch(t: Track, h: CatalogHit): Boolean {
         val tk = cleanTitle(t.title)
@@ -317,8 +324,23 @@ object AudiusApi {
         s += 25.0 * matched / tokens.size
         if (matched == tokens.size) s += 15.0
         if (t.indian) s += 60.0
+        s += 20.0 * freshness(t) // new songs win only between songs that match equally well
         if (cat.any { catMatch(t, it) }) s += 300.0
         return s + minOf(kotlin.math.ln(1.0 + t.plays) * 3.0, 40.0)
+    }
+
+    private fun parseTime(s: String?): Long {
+        if (s.isNullOrBlank()) return 0
+        return runCatching { java.time.Instant.parse(s).toEpochMilli() }
+            .recoverCatching { java.time.Instant.parse(s.trim().replace(' ', 'T').substringBefore('.').let { if (it.endsWith("Z")) it else it + "Z" }).toEpochMilli() }
+            .getOrDefault(0)
+    }
+
+    /** 0..1: 1 for a song from the last month, falling to 0 after about two years. */
+    private fun freshness(t: Track): Double {
+        if (t.released <= 0) return 0.0
+        val days = (System.currentTimeMillis() - t.released) / 86_400_000.0
+        return (1.0 - days / 730.0).coerceIn(0.0, 1.0)
     }
 
     /** Same song uploaded twice (or from two nodes): keep the best copy. */
@@ -344,6 +366,7 @@ object AudiusApi {
         val text = if (indicRange.containsMatchIn(raw)) q else raw.trim()
 
         val catalog = if (useCatalog) async { CatalogApi.search(text) } else null
+        val youtube = if (useCatalog) async { CatalogApi.searchYoutube(text) } else null
 
         suspend fun run(query: String, sort: String) =
             runCatching { fetch("tracks/search", mapOf("query" to query, "sort_method" to sort, "limit" to "50")) }
@@ -358,16 +381,14 @@ object AudiusApi {
             .filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) }
             .distinctBy { hitKey(it) }
             .take(3)
-        // The official catalog does not know it (new / independent release): ask YouTube for the exact name
-        if (useCatalog && cat.isEmpty()) {
-            cat = CatalogApi.searchYoutube(text)
-                .filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) }
-                .distinctBy { hitKey(it) }
-                .take(3)
+        // YouTube gives the exact name of new / independent releases too; Audius plays them
+        youtube?.await()?.let { yt ->
+            val fit = yt.filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) }
+            cat = (fit + cat).distinctBy { hitKey(it) }.take(5)
         }
 
         val extra = LinkedHashSet<String>()
-        cat.forEach { extra.add("${it.title.substringBefore("(").substringBefore(" - ").trim()} ${it.artist.substringBefore(",").substringBefore("&").trim()}") }
+        cat.forEach { extra.add(queryOf(it)) }
         // Few real matches (for example a long query with several song names): search the words separately too
         val strong = pool.count { matchedTokens(it, tokens) == tokens.size }
         if (strong < 8) {
@@ -388,6 +409,13 @@ object AudiusApi {
         var result = phraseHits.ifEmpty { unique.filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) } }
         // 3) Songs that are exactly a catalog song are always kept (the user may have typed a spelling we don't know)
         result = (result + unique.filter { t -> cat.any { catMatch(t, it) } }).distinctBy { it.id }
+        // 4) The catalog / YouTube say a song with exactly this title exists ("Pal Pal" by Afusic): then only that song
+        //    (or other songs with exactly this title) is shown, not looser matches like "Pal Pal Dil Ke Paas"
+        if (cat.any { cleanTitle(it.title) == phon(q) }) {
+            result = result.filter { t ->
+                cat.any { catMatch(t, it) } || phon(norm(t.title.substringBefore("(").substringBefore("["))) == phon(q)
+            }
+        }
 
         val scored = mergeDuplicates(result).map { it to score(it, q, tokens, cat) }.sortedByDescending { it.second }
 
@@ -546,12 +574,16 @@ object AudiusApi {
 
     /** Searches every term at the same time, keeps only the Indian songs and mixes the lists so no artist or language takes over. */
     private suspend fun indianMix(terms: List<String>, total: Int): List<Track> = coroutineScope {
+        // Popular songs are mostly old, so the newest uploads of every term are loaded too
         val raw = terms.map { q ->
             async {
-                runCatching { fetch("tracks/search", mapOf("query" to q, "sort_method" to "popular", "limit" to "20")) }
-                    .getOrDefault(emptyList())
+                val popular = async { runCatching { fetch("tracks/search", mapOf("query" to q, "sort_method" to "popular", "limit" to "25")) }.getOrDefault(emptyList()) }
+                val recent = async { runCatching { fetch("tracks/search", mapOf("query" to q, "sort_method" to "recent", "limit" to "40")) }.getOrDefault(emptyList()) }
+                (popular.await() + recent.await()).distinctBy { it.id }
             }
         }.awaitAll()
+        // New songs first, but a song nobody played is not enough: plays and freshness are added together
+        fun rank(l: List<Track>) = l.sortedByDescending { kotlin.math.ln(1.0 + it.plays) + 8.0 * freshness(it) }
         fun mix(lists: List<List<Track>>): List<Track> {
             val out = ArrayList<Track>()
             var i = 0
@@ -562,17 +594,49 @@ object AudiusApi {
             return out.distinctBy { it.id }.take(total)
         }
         // If the filter removed everything (for example the API changed), still show the songs of the Indian search words
-        mix(raw.map { l -> l.filter { it.indian } }).ifEmpty { mix(raw) }
+        mix(raw.map { l -> rank(l.filter { it.indian && it.plays >= 20 }) }).ifEmpty { mix(raw.map { rank(it) }) }
+    }
+
+    // YouTube Music India chart (names only) -> each song is looked up on Audius, so what you see is what plays
+    @Volatile
+    private var chart: Pair<Long, List<Track>> = 0L to emptyList()
+
+    private suspend fun chartTracks(): List<Track> {
+        val (at, saved) = chart
+        if (saved.isNotEmpty() && System.currentTimeMillis() - at < 30 * 60 * 1000L) return saved
+        val hits = CatalogApi.youtubeChart().distinctBy { hitKey(it) }.take(40)
+        if (hits.isEmpty()) return saved
+        val gate = Semaphore(6)
+        val found = coroutineScope {
+            hits.map { h ->
+                async {
+                    gate.withPermit {
+                        val l = runCatching { fetch("tracks/search", mapOf("query" to queryOf(h), "sort_method" to "relevant", "limit" to "10")) }
+                            .getOrDefault(emptyList())
+                        l.filter { catMatch(it, h) }.maxByOrNull { it.plays }?.copy(indian = true)
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }.distinctBy { it.id }
+        if (found.isNotEmpty()) chart = System.currentTimeMillis() to found
+        return found
+    }
+
+    /** Chart songs that can really be played, topped up with Indian songs of Audius when there are too few. */
+    private suspend fun chartOr(terms: List<String>, total: Int, order: (List<Track>) -> List<Track> = { it }): List<Track> {
+        val c = order(runCatching { chartTracks() }.getOrDefault(emptyList()))
+        if (c.size >= 12) return c.take(total)
+        return (c + indianMix(terms, total)).distinctBy { it.id }.take(total)
     }
 
     /** Home feed. */
-    suspend fun india(): List<Track> = indianMix(languageTerms, 40)
+    suspend fun india(): List<Track> = chartOr(languageTerms, 40)
 
     /** "Top this month" on Home. */
-    suspend fun indiaHits(): List<Track> = indianMix(hitTerms, 30)
+    suspend fun indiaHits(): List<Track> = chartOr(hitTerms, 30) { l -> l.sortedByDescending { it.plays } }
 
     /** "Trending now" on the Search tab (before typing) and the source of autoplay songs. */
-    suspend fun indiaExplore(): List<Track> = indianMix(exploreTerms, 40)
+    suspend fun indiaExplore(): List<Track> = chartOr(exploreTerms, 40) { l -> l.drop(l.size / 3) + l.take(l.size / 3) }
 
     // Short memory cache: the same list is not downloaded again for 5 minutes (faster Home and Search)
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Track>>>()
@@ -649,6 +713,7 @@ object AudiusApi {
                         plays = it.playCount,
                         indian = looksIndian(it),
                         duration = it.duration,
+                        released = parseTime(it.releaseDate ?: it.createdAt),
                         genre = it.genre.orEmpty(),
                         tags = it.tags.orEmpty(),
                     )

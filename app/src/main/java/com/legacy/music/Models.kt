@@ -49,6 +49,8 @@ data class Track(
     val tags: String = "",
     // Length in seconds (0 = unknown, older saved songs)
     val duration: Int = 0,
+    // Upload / release time in milliseconds (0 = unknown). Used so new songs are not buried under old ones.
+    val released: Long = 0,
 )
 
 /**

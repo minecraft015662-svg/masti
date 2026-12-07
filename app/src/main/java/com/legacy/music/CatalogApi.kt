@@ -111,4 +111,25 @@ object CatalogApi {
         if (title.isBlank() || artist.isBlank()) return null
         return CatalogHit(title, artist, "")
     }
+
+    /** What is trending on YouTube Music in India right now (1 quota unit). Names only, nothing is played. */
+    suspend fun youtubeChart(): List<CatalogHit> = withContext(Dispatchers.IO) {
+        val key = YoutubeConfig.API_KEY
+        if (key.isBlank()) return@withContext emptyList()
+        fun load(withCategory: Boolean): List<CatalogHit> {
+            val url = "https://www.googleapis.com/youtube/v3/videos".toHttpUrl().newBuilder()
+                .addQueryParameter("part", "snippet")
+                .addQueryParameter("chart", "mostPopular")
+                .addQueryParameter("regionCode", "IN")
+                .apply { if (withCategory) addQueryParameter("videoCategoryId", "10") }
+                .addQueryParameter("maxResults", "50")
+                .addQueryParameter("key", key)
+                .build()
+            return client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (!r.isSuccessful) error("YouTube HTTP ${r.code}")
+                json.decodeFromString<YtResponse>(r.body!!.string()).items.mapNotNull { toHit(it.snippet) }
+            }
+        }
+        runCatching { load(true) }.getOrDefault(emptyList()).ifEmpty { runCatching { load(false) }.getOrDefault(emptyList()) }
+    }
 }
