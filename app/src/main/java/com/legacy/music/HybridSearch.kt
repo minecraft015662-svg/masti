@@ -215,7 +215,14 @@ object MusicSearchManager {
             )
             val meta = match?.first
             val score = match?.second ?: 0
-            val identity = meta != null && score >= 90 && SongMatcher.hasVerifiedArtistIdentity(meta, candidate)
+            // Discovery still needs a real title relationship. Album/duration similarity alone
+            // must never surface a different song, and fuzzy provider hits with no metadata title
+            // match are discarded rather than shown as recommendations for this query.
+            if (meta == null || score < 30) {
+                android.util.Log.i("NovaSearch", "query=$query provider=${candidate.providerId} title=${candidate.title} score=$score stream=${status.name} reason=title_not_matched")
+                continue
+            }
+            val identity = score >= 90 && SongMatcher.hasVerifiedArtistIdentity(meta, candidate)
             if (identity && status == TrackPlaybackStatus.PLAYABLE) {
                 exact += MatchedSong(enriched, SearchCategory.EXACT_MATCH, status, score, "Title, artist and authorized stream verified")
                 unmatchedMetadata.removeAll { it.id == meta!!.id }

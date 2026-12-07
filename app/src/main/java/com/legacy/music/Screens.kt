@@ -254,7 +254,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
             }
         }
         if (mine.isNotEmpty()) {
-            item { SectionHeader("Your playlists", "See all", { goTab(2) }) }
+            item { SectionHeader("Your playlists", "See all", { goTab(3) }) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     itemsIndexed(mine) { i, p -> Box(Modifier.entrance(i)) { PlaylistCard(p) { open(Overlay.Pl(p)) } } }
@@ -427,7 +427,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                 avatar = me?.avatarUrl, premium = me?.isPremium == true,
                 onBell = { vm.message.tryEmit(cfg.announcement.ifBlank { "No new notifications" }) },
                 onSearch = { focus.requestFocus() },
-                onProfile = { goTab(3) },
+                onProfile = { goTab(4) },
             )
         }
         item { Text("Search", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 14.dp, 16.dp, 0.dp).entrance(0)) }
@@ -526,10 +526,11 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             }
 
             // Real artist accounts first; if none match the words, the artists of the top songs
+            // Audius searchArtists returns creator accounts, not verified performers.
+            // Do not promote track uploaders to singer/artist identities.
             val artists = artistHits.map { it.name to it.image }
-                .ifEmpty { results.groupBy { it.artist }.entries.take(4).map { (n, l) -> n to l.first().image } }
             if (artists.isNotEmpty()) {
-                item { SectionHeader("Artist", "", {}) }
+                item { SectionHeader("Audius creators", "", {}) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         itemsIndexed(artists) { i, (name, image) ->
@@ -556,7 +557,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                                     }
                                 }
                                 Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-                                Text("Artist", color = Muted, fontSize = 11.sp)
+                                Text("Creator account", color = Muted, fontSize = 11.sp)
                             }
                         }
                     }
@@ -630,6 +631,79 @@ private fun LibRow(brush: Brush, icon: ImageVector, title: String, sub: String, 
             Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp)
             Text(sub, color = Muted, fontSize = 12.sp)
         }
+    }
+}
+
+@Composable
+fun PlaylistsHubScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
+    val mine by vm.myPlaylists.collectAsState()
+    val communityPlaylists by vm.publicPlaylists.collectAsState()
+    val loading by vm.playlistsLoading.collectAsState()
+    val liked by vm.liked.collectAsState()
+    val profile by vm.profile.collectAsState()
+    LaunchedEffect(Unit) { vm.refreshPlaylists() }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { NovaBar() }
+        item {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text("Your sound, your way", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Playlists", fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("Collections for every mood and moment", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp))
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(Modifier.weight(1f).height(104.dp).bounceClick { open(Overlay.Liked) }, colors = CardDefaults.cardColors(containerColor = Color(0xFF30205A)), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                        Icon(Icons.Default.Favorite, null, tint = Color(0xFFFF9CCB))
+                        Column {
+                            Text("Liked Songs", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("${liked.size} tracks", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+                        }
+                    }
+                }
+                Card(Modifier.weight(1f).height(104.dp).bounceClick { open(Overlay.NewPlaylist) }, colors = CardDefaults.cardColors(containerColor = Color(0xFF172B4A)), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                        Icon(Icons.Default.Add, null, tint = Color(0xFF9BC7FF))
+                        Column {
+                            Text("Create playlist", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Start a new collection", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Your playlists", fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("${mine.size}", color = Muted, fontSize = 12.sp)
+            }
+        }
+        if (loading && mine.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(28.dp), Alignment.Center) { CircularProgressIndicator() } }
+        if (!loading && mine.isEmpty()) item {
+            Column(Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.QueueMusic, null, tint = Accent2, modifier = Modifier.size(42.dp))
+                Text("Your next favorite collection starts here", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
+                Text("Create a playlist and bring your favorite tracks together.", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                GradientButton("Create playlist", Modifier.padding(top = 14.dp)) { open(Overlay.NewPlaylist) }
+            }
+        }
+        itemsIndexed(mine) { i, playlist ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).entrance(i).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).bounceClick { open(Overlay.Pl(playlist)) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlaylistCover(playlist, 62)
+                Column(Modifier.weight(1f).padding(start = 13.dp)) {
+                    Text(playlist.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${if (playlist.isPublic) "Public" else "Private"} · by ${playlist.ownerName.ifBlank { profile?.discordName ?: "You" }}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted)
+            }
+        }
+        if (communityPlaylists.isNotEmpty()) {
+            item { SectionHeader("Community playlists", "", {}) }
+            itemsIndexed(communityPlaylists) { i, playlist -> Box(Modifier.entrance(i)) { PlaylistCard(playlist, width = 136) { open(Overlay.Pl(playlist)) } } }
+        }
+        item { MadeBy() }
     }
 }
 

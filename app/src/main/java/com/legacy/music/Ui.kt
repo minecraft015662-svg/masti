@@ -347,7 +347,8 @@ private fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
         Triple(Icons.Filled.Home, Icons.Outlined.Home, "Home"),
         Triple(Icons.Filled.Search, Icons.Outlined.Search, "Search"),
         Triple(Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, "Library"),
-        Triple(Icons.Filled.Person, Icons.Outlined.Person, "You"),
+        Triple(Icons.Filled.QueueMusic, Icons.Filled.QueueMusic, "Playlists"),
+        Triple(Icons.Filled.Person, Icons.Outlined.Person, "Profile"),
     )
     val idle = MaterialTheme.colorScheme.onBackground.copy(alpha = .7f)
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding().height(54.dp)) {
@@ -460,6 +461,7 @@ fun MainScreen(vm: AppViewModel) {
                         0 -> HomeScreen(vm, open = { overlay = it }, goTab = { tab = it; overlay = null })
                         1 -> SearchScreen(vm, open = { overlay = it }, goTab = { tab = it; overlay = null })
                         2 -> LibraryScreen(vm) { overlay = it }
+                        3 -> PlaylistsHubScreen(vm) { overlay = it }
                         else -> YouScreen(vm) { overlay = it }
                     }
                 }
