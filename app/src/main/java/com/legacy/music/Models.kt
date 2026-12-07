@@ -40,6 +40,8 @@ data class Track(
     // Only for downloaded songs (files stored on the device)
     val localAudio: String? = null,
     val localImage: String? = null,
+    // Album name (only filled for songs found through the iTunes search)
+    val album: String = "",
 )
 
 /**

@@ -196,19 +196,53 @@ private fun LoginBackground() {
     }
 }
 
+/** Spinning record with little icons that circle around it. */
+@Composable
+private fun VinylHero() {
+    val t = rememberInfiniteTransition(label = "vinyl")
+    val orbit by t.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)), label = "orbit",
+    )
+    val ring by t.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "ring",
+    )
+    Box(Modifier.size(270.dp), Alignment.Center) {
+        // soft rings that grow outwards
+        Canvas(Modifier.fillMaxSize()) {
+            for (k in 0..1) {
+                val p = frac(ring + k * 0.5f)
+                drawCircle(Accent.copy(alpha = (1f - p) * .4f), radius = 84.dp.toPx() + p * 50.dp.toPx(), style = Stroke(width = 2.dp.toPx()))
+            }
+        }
+        // icons circling around the record
+        listOf(Icons.Default.MusicNote to 0f, Icons.Default.Favorite to 120f, Icons.Default.GraphicEq to 240f).forEach { (icon, offset) ->
+            Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = orbit + offset }) {
+                Box(
+                    Modifier.align(Alignment.TopCenter).graphicsLayer { rotationZ = -(orbit + offset) }
+                        .size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = .10f))
+                        .border(1.dp, Color.White.copy(alpha = .18f), CircleShape),
+                    Alignment.Center,
+                ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+            }
+        }
+        // the record itself
+        Canvas(Modifier.size(172.dp).spin(5000)) {
+            val r = size.minDimension / 2f
+            drawCircle(Color(0xFF0B0B12), radius = r)
+            for (k in 1..6) drawCircle(Color.White.copy(alpha = .07f), radius = r * (0.36f + 0.10f * k), style = Stroke(width = 1.dp.toPx()))
+            drawCircle(Brush.sweepGradient(listOf(Accent, Accent2, Color(0xFFEC4899), Accent)), radius = r * 0.33f)
+            drawCircle(Color(0xFF0B0B12), radius = r * 0.06f)
+        }
+    }
+}
+
 @Composable
 fun LoginScreen(vm: AppViewModel) {
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.message.collect { snack.showSnackbar(it) } }
-    val t = rememberInfiniteTransition(label = "loginLogo")
-    val glow by t.animateFloat(
-        initialValue = 1f, targetValue = 1.07f,
-        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow",
-    )
-    val ring by t.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "ring",
-    )
+    val t = rememberInfiniteTransition(label = "loginButton")
     val sweep by t.animateFloat(
         initialValue = -300f, targetValue = 1100f,
         animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "sweep",
@@ -219,29 +253,17 @@ fun LoginScreen(vm: AppViewModel) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         LoginBackground()
-        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Box(Modifier.size(220.dp).entrance(0), Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    for (k in 0..1) {
-                        val p = frac(ring + k * 0.5f)
-                        drawCircle(
-                            Accent.copy(alpha = (1f - p) * .45f),
-                            radius = 56.dp.toPx() + p * 52.dp.toPx(), style = Stroke(width = 2.dp.toPx()),
-                        )
-                    }
-                }
-                Box(
-                    Modifier.size(132.dp).graphicsLayer { scaleX = glow; scaleY = glow }.clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(Accent.copy(alpha = .35f), Accent2.copy(alpha = .35f))))
-                        .border(1.dp, Color.White.copy(alpha = .15f), CircleShape),
-                    Alignment.Center,
-                ) { Image(painterResource(R.drawable.ic_nova_foreground), "Nova Music", Modifier.size(100.dp)) }
-            }
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.weight(0.6f))
+            Box(Modifier.entrance(0)) { VinylHero() }
             Text(
                 "Nova Music",
                 style = TextStyle(
                     brush = Brush.horizontalGradient(listOf(Color.White, Color(0xFFB8C7FF), Accent2)),
-                    fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                    fontSize = 36.sp, fontWeight = FontWeight.Bold,
                 ),
                 modifier = Modifier.entrance(1),
             )
@@ -255,35 +277,46 @@ fun LoginScreen(vm: AppViewModel) {
                     label = "tagline",
                 ) { i -> Text(taglines[i], color = Color.White.copy(alpha = .7f), fontSize = 15.sp) }
             }
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.entrance(3), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(Icons.Default.MusicNote to "Full songs", Icons.Default.Download to "Offline", Icons.Default.Block to "No ads").forEach { (ic, label) ->
-                    Row(
-                        Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = .08f))
-                            .border(1.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(ic, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(14.dp))
-                        Text(label, color = Color.White.copy(alpha = .85f), fontSize = 12.sp, modifier = Modifier.padding(start = 5.dp))
+            Spacer(Modifier.weight(1f))
+            // glass card with the login button
+            val cardShape = RoundedCornerShape(28.dp)
+            Column(
+                Modifier.fillMaxWidth().entrance(3).clip(cardShape).background(Color.White.copy(alpha = .07f))
+                    .border(1.dp, Color.White.copy(alpha = .14f), cardShape).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Welcome", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Log in to sync your playlists and likes", color = Color.White.copy(alpha = .65f), fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp, bottom = 14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(Icons.Default.MusicNote to "Full songs", Icons.Default.Download to "Offline", Icons.Default.Block to "No ads").forEach { (ic, label) ->
+                        Row(
+                            Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = .08f))
+                                .border(1.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(ic, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(14.dp))
+                            Text(label, color = Color.White.copy(alpha = .85f), fontSize = 12.sp, modifier = Modifier.padding(start = 5.dp))
+                        }
                     }
                 }
-            }
-            Spacer(Modifier.height(36.dp))
-            Box(
-                Modifier.fillMaxWidth().height(54.dp).entrance(4).clip(RoundedCornerShape(27.dp)).background(DiscordBlue)
-                    .bounceClick { vm.loginDiscord() },
-                Alignment.Center,
-            ) {
+                Spacer(Modifier.height(18.dp))
                 Box(
-                    Modifier.matchParentSize().background(
-                        Brush.linearGradient(
-                            listOf(Color.Transparent, Color.White.copy(alpha = .28f), Color.Transparent),
-                            start = Offset(sweep, 0f), end = Offset(sweep + 220f, 120f),
+                    Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(27.dp)).background(DiscordBlue)
+                        .bounceClick { vm.loginDiscord() },
+                    Alignment.Center,
+                ) {
+                    Box(
+                        Modifier.matchParentSize().background(
+                            Brush.linearGradient(
+                                listOf(Color.Transparent, Color.White.copy(alpha = .28f), Color.Transparent),
+                                start = Offset(sweep, 0f), end = Offset(sweep + 220f, 120f),
+                            ),
                         ),
-                    ),
-                )
-                Text("Continue with Discord", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    )
+                    Text("Continue with Discord", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
+            Spacer(Modifier.height(48.dp))
         }
         Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { MadeBy() }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 48.dp))

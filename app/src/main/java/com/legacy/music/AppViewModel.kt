@@ -26,6 +26,7 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,6 +59,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val home = MutableStateFlow<List<Track>>(emptyList())
     val homeLoading = MutableStateFlow(true)
     val results = MutableStateFlow<List<Track>>(emptyList())
+    /** Right songs/artists/albums from the iTunes catalogue (30-second previews). */
+    val previews = MutableStateFlow<List<Track>>(emptyList())
     val searching = MutableStateFlow(false)
     val hits = MutableStateFlow<List<Track>>(emptyList())
     val myPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
@@ -333,6 +336,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearResults() {
         searchJob?.cancel()
         results.value = emptyList()
+        previews.value = emptyList()
         searching.value = false
         lastQuery = ""
     }
@@ -354,18 +358,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val query = q.trim()
         if (query.isBlank()) return
         if (save) addHistory(query)
-        if (query == lastQuery && results.value.isNotEmpty()) return
+        if (query == lastQuery && (results.value.isNotEmpty() || previews.value.isNotEmpty())) return
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             searching.value = true
-            val r = runCatching { AudiusApi.search(query) }
+            // Both searches run at the same time and the screen is updated ONCE with everything
+            val full = async { runCatching { AudiusApi.search(query) } }
+            val apple = async { runCatching { ItunesApi.search(query) } }
+            val r = full.await()
+            val p = apple.await().getOrDefault(emptyList())
             // A newer search replaced this one: let it handle the results and the loading bar
             if (!isActive) return@launch
+            lastQuery = query
+            previews.value = p
             r.onSuccess {
-                lastQuery = query
                 results.value = it
-                if (it.isEmpty()) toast("No songs found for \"$query\".")
-            }.onFailure { toast("Search failed. Check your internet connection.") }
+                if (it.isEmpty() && p.isEmpty()) toast("No songs found for \"$query\".")
+            }.onFailure {
+                results.value = emptyList()
+                if (p.isEmpty()) toast("Search failed. Check your internet connection.")
+            }
             searching.value = false
         }
     }

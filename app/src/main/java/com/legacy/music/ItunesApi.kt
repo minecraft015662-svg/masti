@@ -8,45 +8,48 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 @Serializable
-private data class ISong(
+private data class ItunesResponse(val results: List<ItunesItem> = emptyList())
+
+@Serializable
+private data class ItunesItem(
     val trackId: Long = 0,
     val trackName: String = "",
     val artistName: String = "",
+    val collectionName: String = "",
     val artworkUrl100: String = "",
-    val previewUrl: String? = null,
+    val previewUrl: String = "",
 )
 
-@Serializable
-private data class IResp(val results: List<ISong> = emptyList())
-
 /**
- * Apple iTunes Search API (India store). Free, official, koi key nahi.
- * Ye sirf 30 second ke preview deta hai (poore gaane ka license nahi hai), isliye download band hai.
+ * Apple's public iTunes Search API (free, no key). It knows the Indian catalogue very well, so it is used to find
+ * the RIGHT song, artist and album. Apple only allows 30-second previews, so these tracks are labelled as previews
+ * in the UI. Full-length songs still come from Audius.
  */
 object ItunesApi {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
-    suspend fun search(term: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String): List<Track> = withContext(Dispatchers.IO) {
         val url = "https://itunes.apple.com/search".toHttpUrl().newBuilder()
-            .addQueryParameter("term", term)
-            .addQueryParameter("country", "IN")
+            .addQueryParameter("term", query)
             .addQueryParameter("media", "music")
             .addQueryParameter("entity", "song")
-            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("country", "IN")
+            .addQueryParameter("limit", "25")
             .build()
-        JamendoApi.http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+        AudiusApi.http.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) error("iTunes HTTP ${r.code}")
-            json.decodeFromString<IResp>(r.body!!.string()).results
-                .filter { !it.previewUrl.isNullOrBlank() }
+            json.decodeFromString<ItunesResponse>(r.body!!.string()).results
+                .filter { it.previewUrl.isNotBlank() && it.trackName.isNotBlank() && it.trackId != 0L }
                 .map {
                     Track(
-                        id = "it_${it.trackId}",
+                        id = "itn_${it.trackId}",
                         title = it.trackName,
-                        artist = "${it.artistName} • 30s preview",
-                        image = it.artworkUrl100.replace("100x100bb", "400x400bb"),
-                        audioUrl = it.previewUrl ?: "",
+                        artist = it.artistName,
+                        image = it.artworkUrl100.replace("100x100", "400x400"),
+                        audioUrl = it.previewUrl,
                         downloadUrl = "",
                         downloadAllowed = false,
+                        album = it.collectionName,
                     )
                 }
         }

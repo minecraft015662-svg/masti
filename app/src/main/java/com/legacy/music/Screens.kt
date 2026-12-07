@@ -299,6 +299,9 @@ private fun GenreCard(g: Genre, index: Int, modifier: Modifier = Modifier, onCli
 @Composable
 fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val results by vm.results.collectAsState()
+    val previews by vm.previews.collectAsState()
+    var selAlbum by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(previews) { selAlbum = null }
     val searching by vm.searching.collectAsState()
     val recent by vm.recent.collectAsState()
     val history by vm.searchHistory.collectAsState()
@@ -403,60 +406,92 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 }
             }
         } else {
-            // ----- Results -----
-            if (searching && results.isEmpty()) items(5) { SkeletonRow() }
-            if (!searching && results.isEmpty()) item {
+            // ----- Results: Artist, Album, Album songs, then the full-length songs -----
+            val hasAny = results.isNotEmpty() || previews.isNotEmpty()
+            if (searching && !hasAny) items(5) { SkeletonRow() }
+            if (!searching && !hasAny) item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.SearchOff, null, tint = Muted, modifier = Modifier.size(48.dp))
                     Text("No songs found", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
                     Text(
-                        "Try another spelling or the artist name. Songs come from Audius (independent artists), so many film songs from big labels are not available.",
+                        "Try another spelling or the artist name.",
                         color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
-            if (results.isNotEmpty()) {
+            if (hasAny) {
+                val everything = previews + results
+                val artists = everything.groupBy { it.artist }.entries.take(8)
+                val albums = previews.filter { it.album.isNotBlank() }.groupBy { it.album }.entries.take(8)
+                val activeAlbum = selAlbum ?: albums.firstOrNull()?.key
+                val albumSongs = previews.filter { it.album == activeAlbum }
+
+                item { SectionHeader("Artist", "", {}) }
                 item {
-                    Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${results.size} ${if (results.size == 1) "song" else "songs"}", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
-                        Spacer(Modifier.width(8.dp))
-                        PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
-                    }
-                }
-            }
-            if (results.isNotEmpty()) {
-                val artists = results.groupBy { it.artist }.entries.sortedByDescending { it.value.size }.take(6)
-                item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(artists) { (name, songs) ->
-                            Row(
-                                Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .bounceClick { q = name; vm.search(name, save = true) }.padding(6.dp, 6.dp, 12.dp, 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        itemsIndexed(artists) { i, (name, songs) ->
+                            val fol = name in following
+                            val starScale by animateFloatAsState(
+                                if (fol) 1.2f else 1f, spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessMedium), label = "star",
+                            )
+                            Column(
+                                Modifier.width(96.dp).entrance(i).bounceClick { q = name; vm.search(name, save = true) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Avatar(songs.first().image, 32, false)
-                                Column(Modifier.padding(start = 8.dp).widthIn(max = 150.dp)) {
-                                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text("${songs.size} ${if (songs.size == 1) "song" else "songs"}", color = Muted, fontSize = 11.sp)
+                                Box {
+                                    Avatar(songs.first().image, 96, false)
+                                    Box(
+                                        Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = .6f))
+                                            .clickable { vm.toggleFollow(name) },
+                                        Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (fol) Icons.Default.Star else Icons.Default.StarBorder, "Follow",
+                                            tint = if (fol) GoldTick else Color.White,
+                                            modifier = Modifier.size(16.dp).graphicsLayer { scaleX = starScale; scaleY = starScale },
+                                        )
+                                    }
                                 }
-                                val fol = name in following
-                                val starScale by animateFloatAsState(
-                                    if (fol) 1.25f else 1f, spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessMedium), label = "star",
-                                )
-                                val starColor by animateColorAsState(if (fol) GoldTick else Accent, tween(250), label = "starColor")
-                                IconButton({ vm.toggleFollow(name) }, Modifier.size(32.dp)) {
-                                    Icon(
-                                        if (fol) Icons.Default.Star else Icons.Default.StarBorder, "Follow", tint = starColor,
-                                        modifier = Modifier.size(20.dp).graphicsLayer { scaleX = starScale; scaleY = starScale },
-                                    )
-                                }
+                                Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                                Text("Artist", color = Muted, fontSize = 11.sp)
                             }
                         }
                     }
                 }
+                if (albums.isNotEmpty()) {
+                    item { SectionHeader("Album", "", {}) }
+                    item {
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            itemsIndexed(albums) { i, (name, songs) ->
+                                val sel = name == activeAlbum
+                                val borderColor by animateColorAsState(if (sel) Accent else Color.Transparent, tween(250), label = "albumBorder")
+                                Column(Modifier.width(120.dp).entrance(i).bounceClick { selAlbum = name }) {
+                                    Box(Modifier.clip(RoundedCornerShape(10.dp)).border(2.dp, borderColor, RoundedCornerShape(10.dp))) {
+                                        Cover(songs.first().image, 120, radius = 10)
+                                    }
+                                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                                    Text(songs.first().artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                    item { SectionHeader("Album songs", "30 sec previews", {}, link = false) }
+                    itemsIndexed(albumSongs) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(albumSongs, i) } }
+                } else if (previews.isNotEmpty()) {
+                    item { SectionHeader("Songs", "30 sec previews", {}, link = false) }
+                    itemsIndexed(previews) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(previews, i) } }
+                }
+                if (results.isNotEmpty()) {
+                    item { SectionHeader("Full songs", "${results.size} ${if (results.size == 1) "song" else "songs"}", {}, link = false) }
+                    item {
+                        Row(Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
+                            PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
+                        }
+                    }
+                    itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
+                }
             }
-            itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
         }
         item { MadeBy() }
     }
