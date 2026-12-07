@@ -2,7 +2,7 @@
 
 ## Features
 - Discord login (Supabase Auth)
-- **Full-length songs** streamed from Audius (no 30-second previews, no API key, no ads)
+- **Full-length songs** streamed from streamable Audius tracks (no 30-second previews, no API key, no ads)
 - Premium: download songs and listen offline, public playlists
 - Free: streaming and 1 private playlist (the owner can change the limit)
 - Owner panel: give or remove premium, ban/unban users, maintenance mode, announcement, downloads on/off, free playlist limit, Official playlist tick
@@ -16,7 +16,7 @@
 - Offline mode: a "You are offline" banner, the Home tab switches to your downloaded songs, Search finds downloaded songs, songs that are not downloaded are skipped
 - Downloaded songs play from the phone (fixed: local files are now read by the player's file data source)
 - You tab: stats (plays this week / in total, liked, downloads, top artist), vibration feedback switch, downloads storage used
-- **Only full songs**: the 30-second previews (iTunes) are gone. Every song is a full-length stream from Audius
+- **Only full songs**: iTunes is metadata-only; playback uses streamable full-length Audius tracks. A catalog match without a permitted Audius stream is shown as unavailable with its official Apple listing link
 - **Home and the Search landing show Indian songs only** (Hindi, Punjabi, Bollywood, desi hip hop, Bhojpuri, Haryanvi, Tamil, Telugu ...). Songs from other countries show up only when you type a search for them
 - **Autoplay**: follows the song that is playing: same artist first, then Audius related tracks, then same genre/tags and language (never a random mix; downloaded songs when offline) are added, so the next song starts by itself. Switch it on/off in the full player or in the You tab
 - **Full player**: the playing cover is in the middle and the previous / next song's cover peeks in from the sides. Swipe the cover left / right (or tap a side cover) to change the song. An "Up next" card shows the next song, and the glow and background take the main colour of the cover
@@ -25,7 +25,7 @@
 - Home: "Quick picks" grid for one-tap playing
 - Smooth animations: animated screen transitions, bouncy press feedback, staggered list entrances, loading skeletons, equalizer bars on the playing song, animated mini player and full player
 
-- **Smarter search**: Indian songs rank first (exact title + artist > exact title > artist > similar), Hindi/Punjabi script and other spellings are understood (haseen = hasin, Devanagari/Gurmukhi -> Latin), duplicates are merged, unrelated songs are hidden. The exact title + artist is looked up in the public iTunes catalog (metadata only, no audio) and then searched on Audius. If an official song has no full-length stream, a short note says so instead of showing a wrong song.
+- **Smarter search**: Indian songs rank first (exact title + artist > exact title > artist > similar), Hindi/Punjabi script and other spellings are understood (haseen = hasin, Devanagari/Gurmukhi -> Latin), duplicates are merged, unrelated songs are hidden. The exact title + artist is looked up in the public iTunes Search API across India, US, UK, Korea, Canada and Australia (metadata only, no audio or API key), then searched on Audius. If a catalog song has no permitted full-length Audius stream, Nova shows an unavailable note and an official Apple listing link rather than a fake play button. Results are deduplicated and cached for 15 minutes. No YouTube API key or YouTube scraping is used.
 
 ## Setup (10 minutes)
 1. Create a project at https://supabase.com.
@@ -60,3 +60,12 @@
 - This project was not compile-tested in the editing environment. If Gradle reports an error, send it over.
 
 Made by Sarthak34
+
+
+## Music search and streaming source limits
+
+- Search metadata: Apple's public iTunes Search API, queried across multiple storefronts without credentials. This helps resolve titles, artists and albums; it does not grant playback rights.
+- Playable audio: Audius tracks returned with `is_streamable=true`. The app does not play iTunes previews or use YouTube videos as audio.
+- Mainstream label catalogs are not guaranteed to be available as free full-length streams. Where iTunes identifies a song but Audius has no matching stream, the app displays the official Apple listing when the catalog provides one.
+- Trending/discovery uses Audius trending and the existing Indian Audius discovery queries; it is not a global all-label chart.
+- Search results and storefront metadata are cached locally in memory for 15 minutes.

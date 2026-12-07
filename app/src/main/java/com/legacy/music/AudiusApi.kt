@@ -4,8 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -349,7 +347,7 @@ object AudiusApi {
             .values.map { g -> g.maxByOrNull { it.plays } ?: g.first() }
 
     /** Search result with the official songs that could not be found as a full stream. */
-    data class SearchOutcome(val tracks: List<Track>, val missing: List<String>)
+    data class SearchOutcome(val tracks: List<Track>, val missing: List<CatalogHit>)
 
     suspend fun search(raw: String): List<Track> = searchSmart(raw, useCatalog = false).tracks
 
@@ -366,7 +364,6 @@ object AudiusApi {
         val text = if (indicRange.containsMatchIn(raw)) q else raw.trim()
 
         val catalog = if (useCatalog) async { CatalogApi.search(text) } else null
-        val youtube = if (useCatalog) async { CatalogApi.searchYoutube(text) } else null
 
         suspend fun run(query: String, sort: String) =
             runCatching { fetch("tracks/search", mapOf("query" to query, "sort_method" to sort, "limit" to "50")) }
@@ -381,11 +378,6 @@ object AudiusApi {
             .filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) }
             .distinctBy { hitKey(it) }
             .take(3)
-        // YouTube gives the exact name of new / independent releases too; Audius plays them
-        youtube?.await()?.let { yt ->
-            val fit = yt.filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) }
-            cat = (fit + cat).distinctBy { hitKey(it) }.take(5)
-        }
 
         val extra = LinkedHashSet<String>()
         cat.forEach { extra.add(queryOf(it)) }
@@ -427,8 +419,8 @@ object AudiusApi {
         // Official songs that have no full-length stream here: shown as a note, never as a fake result
         val missing = cat.filter { h -> finalList.none { catMatch(it, h) } }
             .distinctBy { cleanTitle(it.title) }
-            .map { "${it.title.substringBefore("(").substringBefore(" - ").trim()} - ${it.artist}" }
-            .take(2)
+            .map { it.copy(title = it.title.substringBefore("(").substringBefore(" - ").trim()) }
+            .take(3)
         SearchOutcome(finalList, missing)
     }
 
@@ -597,29 +589,17 @@ object AudiusApi {
         mix(raw.map { l -> rank(l.filter { it.indian && it.plays >= 20 }) }).ifEmpty { mix(raw.map { rank(it) }) }
     }
 
-    // YouTube Music India chart (names only) -> each song is looked up on Audius, so what you see is what plays
+    // Audius is the only source used for playback. If its independent-artist chart is unavailable,
+    // chartOr() falls back to the curated Audius search mix below.
     @Volatile
     private var chart: Pair<Long, List<Track>> = 0L to emptyList()
 
     private suspend fun chartTracks(): List<Track> {
         val (at, saved) = chart
         if (saved.isNotEmpty() && System.currentTimeMillis() - at < 30 * 60 * 1000L) return saved
-        val hits = CatalogApi.youtubeChart().distinctBy { hitKey(it) }.take(40)
-        if (hits.isEmpty()) return saved
-        val gate = Semaphore(6)
-        val found = coroutineScope {
-            hits.map { h ->
-                async {
-                    gate.withPermit {
-                        val l = runCatching { fetch("tracks/search", mapOf("query" to queryOf(h), "sort_method" to "relevant", "limit" to "10")) }
-                            .getOrDefault(emptyList())
-                        l.filter { catMatch(it, h) }.maxByOrNull { it.plays }?.copy(indian = true)
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }.distinctBy { it.id }
-        if (found.isNotEmpty()) chart = System.currentTimeMillis() to found
-        return found
+        val fresh = runCatching { trending("week").filter { it.indian } }.getOrDefault(emptyList())
+        if (fresh.isNotEmpty()) chart = System.currentTimeMillis() to fresh
+        return fresh.ifEmpty { saved }
     }
 
     /** Chart songs that can really be played, topped up with Indian songs of Audius when there are too few. */

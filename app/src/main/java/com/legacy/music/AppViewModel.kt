@@ -63,7 +63,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val results = MutableStateFlow<List<Track>>(emptyList())
     val searching = MutableStateFlow(false)
     /** Official songs that were found by name but have no full-length stream (shown as a note, never as a result). */
-    val missingSongs = MutableStateFlow<List<String>>(emptyList())
+    val missingSongs = MutableStateFlow<List<CatalogHit>>(emptyList())
     val artistResults = MutableStateFlow<List<ArtistHit>>(emptyList())
     val albumResults = MutableStateFlow<List<AlbumHit>>(emptyList())
     val albumSongs = MutableStateFlow<List<Track>>(emptyList())

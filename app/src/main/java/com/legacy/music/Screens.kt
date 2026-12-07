@@ -515,7 +515,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                     Text("No songs found", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
                     Text(
                         if (missing.isEmpty()) "Try another spelling or the artist name."
-                        else "\"${missing.first()}\" exists, but no full-length stream of it is available in Nova's sources.",
+                        else "\"${missing.first().title}\" by ${missing.first().artist} was found in the music catalog, but no permitted full-length stream is available here.",
                         color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
                     )
                 }
@@ -574,11 +574,27 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                 }
             }
 
-            if (results.isNotEmpty() && missing.isNotEmpty()) item {
-                Text(
-                    "Not available as a full song: ${missing.joinToString(", ")}",
-                    color = Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp),
-                )
+            if (missing.isNotEmpty()) item {
+                val context = LocalContext.current
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text("Found in catalog — no permitted full stream", color = Muted, fontSize = 12.sp)
+                    missing.forEach { hit ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .45f))
+                                .clickable(enabled = hit.officialUrl.startsWith("https://")) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(hit.officialUrl))) }
+                                }.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(hit.title, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(hit.artist, fontSize = 11.sp, color = Muted)
+                            }
+                            if (hit.officialUrl.startsWith("https://")) Text("Open listing ↗", color = Accent, fontSize = 11.sp)
+                        }
+                    }
+                }
             }
             if (results.isNotEmpty()) {
                 item { SectionHeader("Songs", "${results.size} ${if (results.size == 1) "song" else "songs"}", {}, link = false) }
