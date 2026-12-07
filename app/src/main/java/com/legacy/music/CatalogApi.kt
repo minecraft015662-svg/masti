@@ -76,7 +76,7 @@ object CatalogApi {
      * so results are cached and it is only called when needed.
      */
     suspend fun searchYoutube(raw: String): List<CatalogHit> = withContext(Dispatchers.IO) {
-        val key = Config.YOUTUBE_API_KEY
+        val key = YoutubeConfig.API_KEY
         val term = raw.trim().lowercase()
         if (key.isBlank() || term.length < 2) return@withContext emptyList()
         cache["yt:$term"]?.let { return@withContext it }
