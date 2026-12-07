@@ -5,8 +5,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -27,9 +29,11 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -48,8 +52,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -57,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,34 +136,202 @@ fun AppRoot(vm: AppViewModel) {
     }
 }
 
+private fun frac(x: Float): Float = x - kotlin.math.floor(x)
+
+/** Moving colour orbs, rising sparkles and a dancing equalizer behind the login screen. */
+@Composable
+private fun LoginBackground() {
+    val t = rememberInfiniteTransition(label = "loginBg")
+    val a by t.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "orbA",
+    )
+    val b by t.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(13000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "orbB",
+    )
+    val phase by t.animateFloat(
+        initialValue = 0f, targetValue = 6.2831855f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "eq",
+    )
+    val drift by t.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing)), label = "drift",
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        drawRect(Brush.verticalGradient(listOf(Color(0xFF06060D), Color(0xFF0D0A24), Color(0xFF040408))))
+
+        val c1 = Offset(w * (0.2f + 0.5f * a), h * (0.18f + 0.10f * b))
+        drawCircle(Brush.radialGradient(listOf(Accent.copy(alpha = .5f), Color.Transparent), center = c1, radius = w * 0.75f), radius = w * 0.75f, center = c1)
+        val c2 = Offset(w * (0.9f - 0.5f * b), h * (0.55f + 0.10f * a))
+        drawCircle(Brush.radialGradient(listOf(Accent2.copy(alpha = .5f), Color.Transparent), center = c2, radius = w * 0.85f), radius = w * 0.85f, center = c2)
+        val c3 = Offset(w * (0.3f + 0.3f * b), h * (0.95f - 0.15f * a))
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFEC4899).copy(alpha = .35f), Color.Transparent), center = c3, radius = w * 0.7f), radius = w * 0.7f, center = c3)
+
+        // sparkles drifting upwards
+        for (k in 0 until 16) {
+            val life = frac(drift + k * 0.0625f)
+            val x = w * frac(k * 0.382f + 0.1f) + 12f * kotlin.math.sin(phase + k)
+            val y = h * (1f - life)
+            drawCircle(
+                Color.White.copy(alpha = kotlin.math.sin(life * 3.1415927f).coerceIn(0f, 1f) * 0.6f),
+                radius = (1.5f + (k % 3)) * density, center = Offset(x, y),
+            )
+        }
+
+        // equalizer bars along the bottom
+        val n = 28
+        val gap = 6.dp.toPx()
+        val bw = (w - gap * (n + 1)) / n
+        for (i in 0 until n) {
+            val amp = 0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(phase + i * 0.55f))
+            val bh = 96.dp.toPx() * amp
+            drawRoundRect(
+                Brush.verticalGradient(listOf(Accent2.copy(alpha = 0f), Accent.copy(alpha = .4f)), startY = h - bh, endY = h),
+                topLeft = Offset(gap + i * (bw + gap), h - bh), size = Size(bw, bh), cornerRadius = CornerRadius(bw / 2f, bw / 2f),
+            )
+        }
+    }
+}
+
 @Composable
 fun LoginScreen(vm: AppViewModel) {
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.message.collect { snack.showSnackbar(it) } }
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val glow by pulse.animateFloat(
-        initialValue = 1f, targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "glow",
+    val t = rememberInfiniteTransition(label = "loginLogo")
+    val glow by t.animateFloat(
+        initialValue = 1f, targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow",
     )
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Image(
-                painterResource(R.drawable.ic_nova_foreground), "Nova Music",
-                Modifier.size(120.dp).graphicsLayer { scaleX = glow; scaleY = glow }.entrance(0),
+    val ring by t.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "ring",
+    )
+    val sweep by t.animateFloat(
+        initialValue = -300f, targetValue = 1100f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "sweep",
+    )
+    val taglines = listOf("No ads. Ever.", "Full-length songs", "Download and listen offline", "Synced lyrics")
+    var tag by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(2400); tag = (tag + 1) % taglines.size } }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        LoginBackground()
+        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Box(Modifier.size(220.dp).entrance(0), Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    for (k in 0..1) {
+                        val p = frac(ring + k * 0.5f)
+                        drawCircle(
+                            Accent.copy(alpha = (1f - p) * .45f),
+                            radius = 56.dp.toPx() + p * 52.dp.toPx(), style = Stroke(width = 2.dp.toPx()),
+                        )
+                    }
+                }
+                Box(
+                    Modifier.size(132.dp).graphicsLayer { scaleX = glow; scaleY = glow }.clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(Accent.copy(alpha = .35f), Accent2.copy(alpha = .35f))))
+                        .border(1.dp, Color.White.copy(alpha = .15f), CircleShape),
+                    Alignment.Center,
+                ) { Image(painterResource(R.drawable.ic_nova_foreground), "Nova Music", Modifier.size(100.dp)) }
+            }
+            Text(
+                "Nova Music",
+                style = TextStyle(
+                    brush = Brush.horizontalGradient(listOf(Color.White, Color(0xFFB8C7FF), Accent2)),
+                    fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                ),
+                modifier = Modifier.entrance(1),
             )
-            Spacer(Modifier.height(12.dp))
-            Text("Nova Music", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.entrance(1))
-            Text("No ads. Ever.", color = Muted, modifier = Modifier.entrance(2))
-            Spacer(Modifier.height(40.dp))
-            Button(
-                onClick = { vm.loginDiscord() },
-                colors = ButtonDefaults.buttonColors(containerColor = DiscordBlue, contentColor = Color.White),
-                modifier = Modifier.fillMaxWidth().height(52.dp).entrance(3),
-            ) { Text("Continue with Discord", fontSize = 16.sp) }
+            Box(Modifier.height(26.dp).padding(top = 4.dp).entrance(2), Alignment.Center) {
+                AnimatedContent(
+                    targetState = tag,
+                    transitionSpec = {
+                        (slideInVertically(tween(350)) { it / 2 } + fadeIn(tween(350))) togetherWith
+                            (slideOutVertically(tween(250)) { -it / 2 } + fadeOut(tween(200)))
+                    },
+                    label = "tagline",
+                ) { i -> Text(taglines[i], color = Color.White.copy(alpha = .7f), fontSize = 15.sp) }
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.entrance(3), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(Icons.Default.MusicNote to "Full songs", Icons.Default.Download to "Offline", Icons.Default.Block to "No ads").forEach { (ic, label) ->
+                    Row(
+                        Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = .08f))
+                            .border(1.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(20.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(ic, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(14.dp))
+                        Text(label, color = Color.White.copy(alpha = .85f), fontSize = 12.sp, modifier = Modifier.padding(start = 5.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(36.dp))
+            Box(
+                Modifier.fillMaxWidth().height(54.dp).entrance(4).clip(RoundedCornerShape(27.dp)).background(DiscordBlue)
+                    .bounceClick { vm.loginDiscord() },
+                Alignment.Center,
+            ) {
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.linearGradient(
+                            listOf(Color.Transparent, Color.White.copy(alpha = .28f), Color.Transparent),
+                            start = Offset(sweep, 0f), end = Offset(sweep + 220f, 120f),
+                        ),
+                    ),
+                )
+                Text("Continue with Discord", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { MadeBy() }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 48.dp))
+    }
+}
+
+/** Soft colour glow at the top of every tab that slowly changes between the two accent colours. */
+@Composable
+fun AmbientGlow() {
+    val t = rememberInfiniteTransition(label = "ambient")
+    val f by t.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(7000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "ambientF",
+    )
+    val c = androidx.compose.ui.graphics.lerp(Accent, Accent2, f)
+    Box(Modifier.fillMaxWidth().height(240.dp).background(Brush.verticalGradient(listOf(c.copy(alpha = .20f), Color.Transparent))))
+}
+
+/** Compact bottom bar: animated colour, bouncy icon and a small indicator line on the selected tab. */
+@Composable
+private fun BottomBar(selected: Int, onSelect: (Int) -> Unit) {
+    val items = listOf(
+        Triple(Icons.Filled.Home, Icons.Outlined.Home, "Home"),
+        Triple(Icons.Filled.Search, Icons.Outlined.Search, "Search"),
+        Triple(Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, "Library"),
+        Triple(Icons.Filled.Person, Icons.Outlined.Person, "You"),
+    )
+    val idle = MaterialTheme.colorScheme.onBackground.copy(alpha = .7f)
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding().height(54.dp)) {
+        items.forEachIndexed { i, (on, off, label) ->
+            val sel = selected == i
+            val color by animateColorAsState(if (sel) Accent else idle, tween(250), label = "navColor")
+            val sc by animateFloatAsState(
+                if (sel) 1.15f else 1f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium), label = "navScale",
+            )
+            val line by animateFloatAsState(if (sel) 1f else 0f, tween(250), label = "navLine")
+            Column(
+                Modifier.weight(1f).fillMaxHeight()
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(i) },
+                Arrangement.Center, Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.width(18.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).graphicsLayer { alpha = line }.background(Accent))
+                Spacer(Modifier.height(3.dp))
+                Icon(if (sel) on else off, label, tint = color, modifier = Modifier.size(23.dp).graphicsLayer { scaleX = sc; scaleY = sc })
+                Text(label, color = color, fontSize = 11.sp)
+            }
+        }
     }
 }
 
@@ -192,32 +369,7 @@ fun MainScreen(vm: AppViewModel) {
             ) {
                 Column {
                     MiniPlayer(vm) { overlay = Overlay.Player }
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
-                        listOf(
-                            Triple(Icons.Filled.Home, Icons.Outlined.Home, "Home"), Triple(Icons.Filled.Search, Icons.Outlined.Search, "Search"),
-                            Triple(Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, "Library"), Triple(Icons.Filled.Person, Icons.Outlined.Person, "You"),
-                        ).forEachIndexed { i, (icOn, icOff, label) ->
-                            NavigationBarItem(
-                                selected = tab == i && overlay == null,
-                                onClick = { tab = i; overlay = null },
-                                icon = {
-                                    val sel = tab == i && overlay == null
-                                    val sc by animateFloatAsState(
-                                        if (sel) 1.25f else 1f,
-                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                                        label = "navIcon",
-                                    )
-                                    Icon(if (sel) icOn else icOff, label, Modifier.graphicsLayer { scaleX = sc; scaleY = sc })
-                                },
-                                label = { Text(label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = Color.Transparent, selectedIconColor = Accent, selectedTextColor = Accent,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .75f),
-                                    unselectedTextColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .75f),
-                                ),
-                            )
-                        }
-                    }
+                    BottomBar(selected = if (overlay == null) tab else -1) { tab = it; overlay = null }
                 }
             }
         },
@@ -225,6 +377,7 @@ fun MainScreen(vm: AppViewModel) {
         Column(Modifier.padding(pad).fillMaxSize()) {
         OfflineBanner(vm)
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            AmbientGlow()
             AnimatedContent(
                 targetState = ScreenKey(tab, overlay),
                 transitionSpec = {
@@ -298,8 +451,8 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
                 .clickable(onClick = onOpen),
         ) {
           CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Row(Modifier.padding(start = 6.dp, end = 2.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cover(n.image, 42, radius = 6)
+            Row(Modifier.padding(start = 6.dp, end = 0.dp, top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(n.image, 38, radius = 6)
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     AnimatedContent(
                         targetState = n.title,
@@ -418,7 +571,7 @@ fun Tick(p: Playlist, size: Int = 16) {
 }
 
 @Composable
-fun PlaylistCard(p: Playlist, width: Int = 112, onClick: () -> Unit) {
+fun PlaylistCard(p: Playlist, width: Int = 104, onClick: () -> Unit) {
     Column(Modifier.width(width.dp).bounceClick(onClick)) {
         Box {
             PlaylistCover(p, width)
@@ -461,10 +614,10 @@ fun TrackRow(
     var menu by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
     Row(
-        modifier.fillMaxWidth().bounceClick(onPlay).padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().bounceClick(onPlay).padding(horizontal = 16.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(t.localImage ?: t.image, 48, radius = 6)
+        Cover(t.localImage ?: t.image, 44, radius = 6)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AnimatedVisibility(isCurrent, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
@@ -554,12 +707,12 @@ fun TrackRow(
  */
 @Composable
 fun SectionHeader(text: String, action: String, onAction: () -> Unit, icon: ImageVector? = null, link: Boolean = true) {
-    Row(Modifier.fillMaxWidth().padding(16.dp, 18.dp, 16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
         }
-        Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (action.isNotBlank()) {
             if (link) Text(action, color = Accent, fontSize = 14.sp, modifier = Modifier.clickable(onClick = onAction).padding(4.dp))
             else Text(action, color = Muted, fontSize = 13.sp)
@@ -587,4 +740,4 @@ fun OfflineBanner(vm: AppViewModel) {
 
 @Composable
 fun SectionTitle(text: String) =
-    Text(text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 18.dp, 16.dp, 8.dp))
+    Text(text, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 6.dp))

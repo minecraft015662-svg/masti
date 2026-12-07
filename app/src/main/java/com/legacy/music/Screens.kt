@@ -7,6 +7,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,8 +66,8 @@ private fun greeting(name: String?): String {
 
 @Composable
 private fun TrackTile(t: Track, onClick: () -> Unit) {
-    Column(Modifier.width(112.dp).bounceClick(onClick)) {
-        Cover(t.localImage ?: t.image, 112)
+    Column(Modifier.width(104.dp).bounceClick(onClick)) {
+        Cover(t.localImage ?: t.image, 104)
         Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
         Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
     }
@@ -66,7 +77,7 @@ private fun TrackTile(t: Track, onClick: () -> Unit) {
 @Composable
 private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
     Box(
-        Modifier.padding(16.dp, 8.dp).fillMaxWidth().height(100.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.padding(16.dp, 6.dp).fillMaxWidth().height(88.dp).clip(RoundedCornerShape(16.dp))
             .background(Brush.horizontalGradient(listOf(Color(0xFF16233F), Color(0xFF2A1F4A))))
             .bounceClick(onClick),
     ) {
@@ -77,8 +88,8 @@ private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)))
         Row(Modifier.fillMaxSize().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
-                PlaylistCover(p, 76)
-                Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) { Tick(p, 18) }
+                PlaylistCover(p, 64)
+                Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) { Tick(p, 16) }
             }
             Column(Modifier.padding(start = 14.dp)) {
                 Text("ALBUM OF THE WEEK", color = GoldTick, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -92,11 +103,12 @@ private fun FeaturedBanner(p: Playlist, onClick: () -> Unit) {
 @Composable
 private fun StatBox(value: Int, label: String, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(14.dp)
+    val shown by animateIntAsState(value, tween(900, easing = FastOutSlowInEasing), label = "stat")
     Column(
         modifier.clip(shape).background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .10f), shape).padding(16.dp),
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .10f), shape).padding(14.dp),
     ) {
-        Text(value.toString(), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(shown.toString(), fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(label, color = Muted, fontSize = 12.sp)
     }
 }
@@ -157,9 +169,9 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
         item {
-            Row(Modifier.padding(16.dp, 14.dp, 16.dp, 2.dp).entrance(0), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp).entrance(0), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    greeting(me?.discordName), fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                    greeting(me?.discordName), fontSize = 20.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(Modifier.width(6.dp))
@@ -175,10 +187,10 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
         item {
             val shape = RoundedCornerShape(16.dp)
             Row(
-                Modifier.padding(16.dp, 6.dp).fillMaxWidth().entrance(2).clip(shape)
+                Modifier.padding(16.dp, 4.dp).fillMaxWidth().entrance(2).clip(shape)
                     .background(Brush.horizontalGradient(listOf(Color(0xFF231417), Color(0xFF3A2316))))
                     .border(1.dp, Color.White.copy(alpha = .08f), shape)
-                    .bounceClick { vm.dailyMix() }.padding(16.dp),
+                    .bounceClick { vm.dailyMix() }.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Default.Shuffle, null, tint = Color(0xFFFF8A65), modifier = Modifier.size(24.dp))
@@ -393,7 +405,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.SearchOff, null, tint = Muted, modifier = Modifier.size(48.dp))
                     Text("No songs found", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-                    Text("Try another spelling, or search for the artist.", color = Muted, fontSize = 13.sp)
+                    Text(
+                        "Try another spelling or the artist name. Songs come from Audius (independent artists), so many film songs from big labels are not available.",
+                        color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
             if (results.isNotEmpty()) {
@@ -437,8 +452,8 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
 
 @Composable
 private fun LibRow(brush: Brush, icon: ImageVector, title: String, sub: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Row(modifier.fillMaxWidth().bounceClick(onClick).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(brush), Alignment.Center) {
+    Row(modifier.fillMaxWidth().bounceClick(onClick).padding(16.dp, 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(brush), Alignment.Center) {
             Icon(icon, null, tint = Color.White)
         }
         Column(Modifier.padding(start = 14.dp)) {
@@ -495,10 +510,10 @@ fun LibraryScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         itemsIndexed(mine) { i, p ->
             var menu by remember { mutableStateOf(false) }
             Row(
-                Modifier.fillMaxWidth().entrance(i + 2).bounceClick { open(Overlay.Pl(p)) }.padding(16.dp, 6.dp, 4.dp, 6.dp),
+                Modifier.fillMaxWidth().entrance(i + 2).bounceClick { open(Overlay.Pl(p)) }.padding(16.dp, 3.dp, 4.dp, 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlaylistCover(p, 48)
+                PlaylistCover(p, 44)
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(p.name, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -612,7 +627,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                                 Text("${tracks.size} songs", color = Muted, fontSize = 12.sp)
                             }
                         }
-                        Row(Modifier.padding(16.dp, 14.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GradientPill("Play", Icons.Default.PlayArrow, enabled = tracks.isNotEmpty()) { vm.play(tracks, 0) }
                             PillButton("Shuffle", Icons.Default.Shuffle, enabled = tracks.isNotEmpty()) { vm.shufflePlay(tracks) }
                             if (mine) PillButton("Edit", Icons.Default.Edit) { edit = true }
@@ -693,21 +708,25 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
 /** Segmented control (Auto | Dark | White | AMOLED). */
 @Composable
 private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp),
-    ) {
-        options.forEachIndexed { i, label ->
-            val sel = i == selected
-            Box(
-                Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(10.dp))
-                    .background(if (sel) MaterialTheme.colorScheme.background else Color.Transparent)
-                    .clickable { onSelect(i) },
-                Alignment.Center,
-            ) {
-                Text(
-                    label, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                    color = if (sel) MaterialTheme.colorScheme.onBackground else Muted,
-                )
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp)) {
+        val cell = maxWidth / options.size
+        val x by animateDpAsState(cell * selected, spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow), label = "segX")
+        Box(
+            Modifier.offset(x = x).width(cell).height(36.dp).clip(RoundedCornerShape(10.dp))
+                .background(Brush.horizontalGradient(listOf(Accent.copy(alpha = .35f), Accent2.copy(alpha = .35f)))),
+        )
+        Row {
+            options.forEachIndexed { i, label ->
+                val sel = i == selected
+                Box(
+                    Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(10.dp)).clickable { onSelect(i) },
+                    Alignment.Center,
+                ) {
+                    Text(
+                        label, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                        color = if (sel) MaterialTheme.colorScheme.onBackground else Muted,
+                    )
+                }
             }
         }
     }
@@ -750,7 +769,7 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val followed by vm.following.collectAsState()
     val theme by vm.theme.collectAsState()
     val p = me
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             AnimatedVisibility(p == null || !synced, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Card(colors = CardDefaults.cardColors(containerColor = Accent.copy(alpha = .25f)), modifier = Modifier.fillMaxWidth()) {
@@ -776,9 +795,15 @@ fun YouScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         }
         item {
             val shape = RoundedCornerShape(16.dp)
+            val shineT = rememberInfiniteTransition(label = "shine")
+            val shine by shineT.animateFloat(
+                initialValue = -400f, targetValue = 1200f,
+                animationSpec = infiniteRepeatable(tween(3800, easing = LinearEasing)), label = "shineX",
+            )
             Column(
                 Modifier.fillMaxWidth().entrance(1).clip(shape)
                     .background(Brush.linearGradient(listOf(Color(0xFF241A45), Color(0xFF3A1A2C), Color(0xFF2C1A12))))
+                    .background(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = .07f), Color.Transparent), start = Offset(shine, 0f), end = Offset(shine + 300f, 300f)))
                     .border(1.dp, Color(0xFFB04A7A).copy(alpha = .55f), shape).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

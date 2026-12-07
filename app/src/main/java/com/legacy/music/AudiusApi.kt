@@ -103,7 +103,10 @@ object AudiusApi {
 
     /** A word matches when it is inside the text, or is one or two typos away from a word of the text. */
     private fun fuzzyHas(hay: String, words: List<String>, token: String): Boolean {
-        if (hay.contains(token)) return true
+        // Whole word, or the start of a word (the last word is often still being typed)
+        if (words.any { it == token || it.startsWith(token) }) return true
+        // Inside a longer word only for longer tokens, so "pal" does not match "Pallavi" or "Capital"
+        if (token.length >= 5 && hay.contains(token)) return true
         if (token.length < 4) return false
         val allowed = if (token.length >= 7) 2 else 1
         return words.any { w -> kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed }
@@ -150,8 +153,16 @@ object AudiusApi {
         }
 
         val unique = pool.distinctBy { it.id }
-        val related = unique.filter { matchedTokens(it, tokens) > 0 }
-        (related.ifEmpty { unique }).sortedByDescending { score(it, q, tokens) }.take(60)
+        // A song must contain most of the typed words. If nothing does, show NOTHING instead of
+        // unrelated songs from other artists / countries.
+        val need = when {
+            tokens.size <= 1 -> 1
+            tokens.size == 2 -> 2
+            else -> kotlin.math.ceil(tokens.size * 0.6).toInt()
+        }
+        unique.filter { matchedTokens(it, tokens) >= need }
+            .sortedByDescending { score(it, q, tokens) }
+            .take(60)
     }
 
     /** Indian feed: a mix of Hindi, Punjabi, Bollywood, desi hip hop and more. */
