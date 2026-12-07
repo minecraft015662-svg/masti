@@ -23,6 +23,32 @@ private data class AudiusHosts(val data: List<String> = emptyList())
 private data class AudiusUser(val name: String = "", val location: String? = null)
 
 @Serializable
+private data class AudiusUsersResponse(val data: List<AudiusArtist> = emptyList())
+
+@Serializable
+private data class AudiusPlaylistsResponse(val data: List<AudiusPlaylist> = emptyList())
+
+@Serializable
+private data class AudiusArtist(
+    val name: String = "",
+    val handle: String = "",
+    @SerialName("profile_picture") val picture: AudiusArtwork? = null,
+    @SerialName("follower_count") val followers: Long = 0,
+    @SerialName("track_count") val trackCount: Long = 0,
+)
+
+@Serializable
+private data class AudiusPlaylist(
+    val id: String = "",
+    @SerialName("playlist_name") val name: String = "",
+    val artwork: AudiusArtwork? = null,
+    val user: AudiusUser = AudiusUser(),
+    @SerialName("is_album") val isAlbum: Boolean = false,
+    @SerialName("track_count") val trackCount: Int = 0,
+    @SerialName("total_play_count") val plays: Long = 0,
+)
+
+@Serializable
 private data class AudiusArtwork(
     @SerialName("150x150") val small: String? = null,
     @SerialName("480x480") val medium: String? = null,
@@ -71,22 +97,25 @@ object AudiusApi {
     private fun norm(s: String): String =
         s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
 
-    /** Higher = better match: exact title first, then title/artist containing the words, then popularity. */
+    /**
+     * Higher = better. Every song reaching this point already contains the typed words, so the most played
+     * songs now win among the matches (an exact title still gets a bonus, but no longer beats a hit song).
+     */
     private fun score(t: Track, q: String, tokens: List<String>): Double {
         val title = norm(t.title)
         val hay = "$title ${norm(t.artist)}"
         var s = 0.0
         when {
-            title == q -> s += 100.0
-            title.startsWith(q) -> s += 70.0
-            title.contains(q) -> s += 55.0
-            hay.contains(q) -> s += 40.0
+            title == q -> s += 60.0
+            title.startsWith(q) -> s += 45.0
+            title.contains(q) -> s += 35.0
+            hay.contains(q) -> s += 25.0
         }
         val words = hay.split(" ")
         val matched = tokens.count { fuzzyHas(hay, words, it) }
-        s += 40.0 * matched / tokens.size
-        if (matched == tokens.size) s += 20.0
-        return s + kotlin.math.ln(1.0 + t.plays) * 1.5
+        s += 25.0 * matched / tokens.size
+        if (matched == tokens.size) s += 15.0
+        return s + kotlin.math.ln(1.0 + t.plays) * 5.0
     }
 
     private fun edit(a: String, b: String): Int {
@@ -167,8 +196,11 @@ object AudiusApi {
     }
 
     /** Number of typed words found in the song. Only the last word may be a beginning of a word ("pal" for "palak"). */
-    private fun strictCount(t: Track, tokens: List<String>): Int {
-        val words = "${norm(t.title)} ${norm(t.artist)}".split(" ")
+    private fun strictCount(t: Track, tokens: List<String>): Int =
+        strictCountText("${norm(t.title)} ${norm(t.artist)}", tokens)
+
+    private fun strictCountText(text: String, tokens: List<String>): Int {
+        val words = text.split(" ")
         return tokens.withIndex().count { (i, token) ->
             if (token in words) return@count true
             if (i == tokens.lastIndex && words.any { it.startsWith(token) }) return@count true
@@ -176,6 +208,61 @@ object AudiusApi {
             val allowed = if (token.length >= 7) 2 else 1
             words.any { w -> kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed }
         }
+    }
+
+    // ---------- Artists and albums for the Search screen ----------
+
+    private fun art(a: AudiusArtwork?): String = a?.medium ?: a?.small ?: a?.large ?: ""
+
+    /** Real artist accounts whose name matches the search, most followed first. */
+    suspend fun searchArtists(raw: String): List<ArtistHit> {
+        val tokens = norm(raw).split(" ").filter { it.isNotBlank() }.distinct()
+        if (tokens.isEmpty()) return emptyList()
+        val body = rawGet("users/search", mapOf("query" to raw.trim(), "limit" to "20"))
+        return json.decodeFromString<AudiusUsersResponse>(body).data
+            .filter { it.name.isNotBlank() && it.trackCount > 0 }
+            .filter { strictCountText(norm(it.name), tokens) == tokens.size }
+            .sortedByDescending { it.followers }
+            .take(8)
+            .map { ArtistHit(it.name, art(it.picture), it.followers) }
+    }
+
+    /** Albums whose name or artist matches the search, most played first. */
+    suspend fun searchAlbums(raw: String): List<AlbumHit> {
+        val tokens = norm(raw).split(" ").filter { it.isNotBlank() }.distinct()
+        if (tokens.isEmpty()) return emptyList()
+        val body = rawGet("playlists/search", mapOf("query" to raw.trim(), "limit" to "20"))
+        return json.decodeFromString<AudiusPlaylistsResponse>(body).data
+            .filter { it.isAlbum && it.trackCount > 0 && it.id.isNotBlank() }
+            .filter { strictCountText("${norm(it.name)} ${norm(it.user.name)}", tokens) == tokens.size }
+            .sortedByDescending { it.plays }
+            .take(8)
+            .map { AlbumHit(it.id, it.name, it.user.name, art(it.artwork), it.trackCount) }
+    }
+
+    /** The songs inside an album. */
+    suspend fun albumTracks(id: String): List<Track> = fetch("playlists/$id/tracks", mapOf("limit" to "50"))
+
+    /** Plain GET with the same host fallback as the song requests; returns the JSON text. */
+    private suspend fun rawGet(path: String, extra: Map<String, String>): String = withContext(Dispatchers.IO) {
+        var lastError: Exception? = null
+        for (h in listOf(host, DEFAULT_HOST).distinct()) {
+            try {
+                val url = "$h/v1/$path".toHttpUrl().newBuilder()
+                    .addQueryParameter("app_name", APP)
+                    .apply { extra.forEach { (k, v) -> addQueryParameter(k, v) } }
+                    .build()
+                val text = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    if (!r.isSuccessful) error("Audius HTTP ${r.code}")
+                    r.body!!.string()
+                }
+                host = h
+                return@withContext text
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("Audius is unreachable")
     }
 
     // ---------- Indian-only feeds (Home, Search landing, autoplay) ----------

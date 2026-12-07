@@ -458,7 +458,7 @@ fun MainScreen(vm: AppViewModel) {
                     Overlay.Player -> PlayerScreen(vm, { overlay = null }) { overlay = Overlay.Pl(it) }
                     null -> when (key.tab) {
                         0 -> HomeScreen(vm, open = { overlay = it }, goTab = { tab = it; overlay = null })
-                        1 -> SearchScreen(vm) { overlay = it }
+                        1 -> SearchScreen(vm, open = { overlay = it }, goTab = { tab = it; overlay = null })
                         2 -> LibraryScreen(vm) { overlay = it }
                         else -> YouScreen(vm) { overlay = it }
                     }

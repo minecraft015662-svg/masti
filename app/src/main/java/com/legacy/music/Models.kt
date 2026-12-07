@@ -105,4 +105,10 @@ data class AppConfig(
     @SerialName("free_playlist_limit") val freePlaylistLimit: Int = 1,
 )
 
+/** An artist account found by the search (shown in the "Artist" row). */
+data class ArtistHit(val name: String, val image: String, val followers: Long)
+
+/** An album found by the search (shown in the "Album" row). */
+data class AlbumHit(val id: String, val title: String, val artist: String, val image: String, val trackCount: Int)
+
 data class Now(val id: String, val title: String, val artist: String, val image: String, val isPlaying: Boolean)

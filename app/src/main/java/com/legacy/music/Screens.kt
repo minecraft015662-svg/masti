@@ -22,6 +22,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,11 +44,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -330,9 +335,38 @@ private fun GenreCard(g: Genre, index: Int, modifier: Modifier = Modifier, onCli
     }
 }
 
+/** Top bar of the Search tab: logo + app name on the left, bell, search and profile photo on the right. */
 @Composable
-fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
+private fun SearchHeader(avatar: String?, premium: Boolean, onBell: () -> Unit, onSearch: () -> Unit, onProfile: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 12.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        Image(
+            painterResource(R.drawable.nova_logo), "Nova Music", contentScale = ContentScale.Crop,
+            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text("Nova Music", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+        IconButton(onBell) { Icon(Icons.Outlined.NotificationsNone, "Notifications", modifier = Modifier.size(26.dp)) }
+        IconButton(onSearch) { Icon(Icons.Default.Search, "Search", modifier = Modifier.size(26.dp)) }
+        Box(Modifier.padding(start = 4.dp).clip(CircleShape).clickable(onClick = onProfile)) { Avatar(avatar, 34, premium) }
+    }
+}
+
+@Composable
+private fun AlbumTile(a: AlbumHit, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Column(modifier.width(124.dp).bounceClick(onClick)) {
+        Box(Modifier.then(if (selected) Modifier.border(2.dp, Accent, shape) else Modifier)) { Cover(a.image, 124, radius = 10) }
+        Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        Text(a.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit = {}) {
     val results by vm.results.collectAsState()
+    val artistHits by vm.artistResults.collectAsState()
+    val albums by vm.albumResults.collectAsState()
+    val albumSongs by vm.albumSongs.collectAsState()
     val searching by vm.searching.collectAsState()
     val recent by vm.recent.collectAsState()
     val history by vm.searchHistory.collectAsState()
@@ -340,9 +374,12 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val hits by vm.hits.collectAsState()
     val home by vm.home.collectAsState()
     val online by vm.online.collectAsState()
+    val me by vm.profile.collectAsState()
+    val cfg by vm.config.collectAsState()
     val dls by vm.downloads.items.collectAsState()
     var q by rememberSaveable { mutableStateOf("") }
     val suggestions = explore.ifEmpty { hits }.ifEmpty { home }
+    val focus = remember { FocusRequester() }
 
     val pendingArtist by vm.pendingQuery.collectAsState()
     LaunchedEffect(pendingArtist) {
@@ -357,26 +394,40 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         else if (online) { delay(450); vm.search(q, save = false) }
     }
 
+    // The album under "Album songs": the first (most played) album, or the one the person tapped
+    var pickedAlbum by remember(albums) { mutableStateOf<String?>(null) }
+    val shownAlbum = albums.firstOrNull { it.id == pickedAlbum } ?: albums.firstOrNull()
+    LaunchedEffect(shownAlbum?.id) { vm.loadAlbum(shownAlbum?.id) }
+
     LazyColumn(Modifier.fillMaxSize()) {
-        item { Text("Search", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp).entrance(0)) }
+        item {
+            SearchHeader(
+                avatar = me?.avatarUrl, premium = me?.isPremium == true,
+                onBell = { vm.message.tryEmit(cfg.announcement.ifBlank { "No new notifications" }) },
+                onSearch = { focus.requestFocus() },
+                onProfile = { goTab(3) },
+            )
+        }
+        item { Text("Search", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp, 14.dp, 16.dp, 0.dp).entrance(0)) }
         item {
             OutlinedTextField(
                 value = q, onValueChange = { q = it }, singleLine = true,
-                placeholder = { Text("Songs, artists...", color = Muted) },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
+                placeholder = { Text("Songs, artists, albums...", color = Muted) },
+                leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
                 trailingIcon = {
                     AnimatedVisibility(q.isNotEmpty(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                        IconButton({ q = "" }) { Icon(Icons.Default.Close, "Clear") }
+                        IconButton({ q = "" }) { Icon(Icons.Default.Close, "Clear", tint = Accent, modifier = Modifier.size(20.dp)) }
                     }
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surface, unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = Accent, unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f),
+                    focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .25f),
+                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f),
                 ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { vm.search(q, save = true) }),
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 12.dp).focusRequester(focus),
             )
         }
         item {
@@ -405,10 +456,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             }
             itemsIndexed(local) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(local, i) } }
         } else if (q.isBlank()) {
-            // ----- Nothing typed yet: recently played and downloads first, then ways to browse -----
+            // ----- Nothing typed yet: the recently played list comes first, like Legacy Music -----
             if (recent.isNotEmpty()) {
                 item { SectionHeader("Recently played", "Clear", { vm.clearRecent() }, icon = Icons.Default.Schedule) }
-                itemsIndexed(recent.take(5)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(recent, i) } }
+                itemsIndexed(recent.take(12)) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(recent, i) } }
             }
             if (dls.isNotEmpty()) {
                 item { SectionHeader("Downloads", "See all", { open(Overlay.Downloads) }, icon = Icons.Default.Download) }
@@ -437,8 +488,8 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                 }
             }
         } else {
-            // ----- Results: Artists, then the full-length songs -----
-            val hasAny = results.isNotEmpty()
+            // ----- Results: Artist, Album, Album songs, then every matching song (most played first) -----
+            val hasAny = results.isNotEmpty() || artistHits.isNotEmpty() || albums.isNotEmpty()
             if (searching && !hasAny) items(5) { SkeletonRow() }
             if (!searching && !hasAny) item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -450,23 +501,25 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                     )
                 }
             }
-            if (hasAny) {
-                val artists = results.groupBy { it.artist }.entries.take(8)
 
+            // Real artist accounts first; if none match the words, the artists of the top songs
+            val artists = artistHits.map { it.name to it.image }
+                .ifEmpty { results.groupBy { it.artist }.entries.take(4).map { (n, l) -> n to l.first().image } }
+            if (artists.isNotEmpty()) {
                 item { SectionHeader("Artist", "", {}) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        itemsIndexed(artists) { i, (name, songs) ->
+                        itemsIndexed(artists) { i, (name, image) ->
                             val fol = name in following
                             val starScale by animateFloatAsState(
                                 if (fol) 1.2f else 1f, spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessMedium), label = "star",
                             )
                             Column(
-                                Modifier.width(96.dp).entrance(i).bounceClick { q = name; vm.search(name, save = true) },
+                                Modifier.width(104.dp).entrance(i).bounceClick { q = name; vm.search(name, save = true) },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Box {
-                                    Avatar(songs.first().image, 96, false)
+                                    Avatar(image, 104, false)
                                     Box(
                                         Modifier.align(Alignment.TopEnd).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = .6f))
                                             .clickable { vm.toggleFollow(name) },
@@ -485,16 +538,32 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
                         }
                     }
                 }
-                if (results.isNotEmpty()) {
-                    item { SectionHeader("Songs", "${results.size} ${if (results.size == 1) "song" else "songs"}", {}, link = false) }
-                    item {
-                        Row(Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
-                            PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
+            }
+
+            if (albums.isNotEmpty()) {
+                item { SectionHeader("Album", "", {}) }
+                item {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        itemsIndexed(albums) { i, a ->
+                            AlbumTile(a, a.id == shownAlbum?.id, Modifier.entrance(i)) { pickedAlbum = a.id }
                         }
                     }
-                    itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
                 }
+                if (albumSongs.isNotEmpty()) {
+                    item { SectionHeader("Album songs", "${albumSongs.size} ${if (albumSongs.size == 1) "song" else "songs"}", {}, link = false) }
+                    itemsIndexed(albumSongs) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(albumSongs, i) } }
+                }
+            }
+
+            if (results.isNotEmpty()) {
+                item { SectionHeader("Songs", "${results.size} ${if (results.size == 1) "song" else "songs"}", {}, link = false) }
+                item {
+                    Row(Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
+                        PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
+                    }
+                }
+                itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(results, i) } }
             }
         }
         item { MadeBy() }

@@ -28,6 +28,7 @@ import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -61,6 +62,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val homeLoading = MutableStateFlow(true)
     val results = MutableStateFlow<List<Track>>(emptyList())
     val searching = MutableStateFlow(false)
+    val artistResults = MutableStateFlow<List<ArtistHit>>(emptyList())
+    val albumResults = MutableStateFlow<List<AlbumHit>>(emptyList())
+    val albumSongs = MutableStateFlow<List<Track>>(emptyList())
+    private var albumJob: Job? = null
     val hits = MutableStateFlow<List<Track>>(emptyList())
     val myPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
     val publicPlaylists = MutableStateFlow<List<Playlist>>(emptyList())
@@ -345,8 +350,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearResults() {
         searchJob?.cancel()
         results.value = emptyList()
+        artistResults.value = emptyList()
+        albumResults.value = emptyList()
+        albumSongs.value = emptyList()
         searching.value = false
         lastQuery = ""
+    }
+
+    /** Loads the songs of the album shown under "Album songs" (null clears them). */
+    fun loadAlbum(id: String?) {
+        albumJob?.cancel()
+        albumSongs.value = emptyList()
+        if (id == null) return
+        albumJob = viewModelScope.launch {
+            val l = runCatching { AudiusApi.albumTracks(id) }.getOrDefault(emptyList())
+            if (isActive) albumSongs.value = l
+        }
     }
 
     private fun addHistory(q: String) {
@@ -370,15 +389,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             searching.value = true
-            val r = runCatching { AudiusApi.search(query) }
+            // Songs, artists and albums are searched at the same time
+            val (r, artists, albums) = coroutineScope {
+                val songs = async { runCatching { AudiusApi.search(query) } }
+                val ar = async { runCatching { AudiusApi.searchArtists(query) }.getOrDefault(emptyList()) }
+                val al = async { runCatching { AudiusApi.searchAlbums(query) }.getOrDefault(emptyList()) }
+                Triple(songs.await(), ar.await(), al.await())
+            }
             // A newer search replaced this one: let it handle the results and the loading bar
             if (!isActive) return@launch
             lastQuery = query
             r.onSuccess {
                 results.value = it
-                if (it.isEmpty()) toast("No songs found for \"$query\".")
+                artistResults.value = artists
+                albumResults.value = albums
+                if (it.isEmpty() && artists.isEmpty() && albums.isEmpty()) toast("No songs found for \"$query\".")
             }.onFailure {
                 results.value = emptyList()
+                artistResults.value = emptyList()
+                albumResults.value = emptyList()
                 toast("Search failed. Check your internet connection.")
             }
             searching.value = false
