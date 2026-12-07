@@ -51,15 +51,16 @@ data class Track(
     val duration: Int = 0,
     // Upload / release time in milliseconds (0 = unknown). Used so new songs are not buried under old ones.
     val released: Long = 0,
+    // Provider provenance; older persisted tracks remain compatible through defaults.
+    val providerId: String = "audius",
+    val attribution: String = "",
+    val attributionUrl: String = "",
+    val providerTermsUrl: String = "https://audius.co/terms-of-service",
+    val licenseNotice: String = "Audius API streaming is enabled for this track; this is not a blanket redistribution licence.",
 )
 
-/**
- * The URL that is actually played: the downloaded file if there is one, otherwise the full-length
- * stream. The stream URL is rebuilt from the track id so saved playlists keep working even if the
- * Audius node that was stored with the track is no longer available.
- */
-fun Track.playUrl(): String =
-    localAudio ?: if (audioUrl.contains("/v1/tracks/$id/stream")) AudiusApi.streamUrl(id) else audioUrl
+/** Use the exact provider URL resolved for this track. Never reconstruct it from mutable global state. */
+fun Track.playUrl(): String = localAudio ?: audioUrl
 
 /** 30-second preview tracks from older versions (ids it_ and itn_) are hidden everywhere. */
 fun Track.isOldPreview(): Boolean = id.startsWith("it_") || id.startsWith("itn_")

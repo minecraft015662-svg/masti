@@ -39,8 +39,10 @@ class DownloadStore(ctx: Context) {
 
     suspend fun download(t: Track) = withContext(Dispatchers.IO) {
         val audio = File(dir, "${t.id}.mp3")
-        // Always download from a fresh stream URL (the stored host may have changed)
-        fetchTo(AudiusApi.streamUrl(t.id), audio)
+        // Use a fresh, verified official stream URL. Never rebuild it from mutable host state.
+        val streamUrl = AudiusApi.resolvePlayableStream(t)
+            ?: throw java.io.IOException("This track is unavailable or its creator restricts API streaming")
+        fetchTo(streamUrl, audio)
         val cover = File(dir, "${t.id}.jpg")
         if (t.image.isNotBlank()) runCatching { fetchTo(t.image, cover) }
         val saved = t.copy(

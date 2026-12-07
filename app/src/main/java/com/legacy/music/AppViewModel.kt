@@ -63,7 +63,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val results = MutableStateFlow<List<Track>>(emptyList())
     val searching = MutableStateFlow(false)
     /** Official songs that were found by name but have no full-length stream (shown as a note, never as a result). */
-    val missingSongs = MutableStateFlow<List<CatalogHit>>(emptyList())
+    val missingSongs = MutableStateFlow<List<String>>(emptyList())
     val artistResults = MutableStateFlow<List<ArtistHit>>(emptyList())
     val albumResults = MutableStateFlow<List<AlbumHit>>(emptyList())
     val albumSongs = MutableStateFlow<List<Track>>(emptyList())
@@ -122,6 +122,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastId: String? = null
 
     private var controller: MediaController? = null
+    private val streamRetryCounts = mutableMapOf<String, Int>()
+    private var recoveringPlayback = false
+    private var playRequestGeneration = 0L
 
     val isPremium get() = profile.value?.isPremium == true
     private fun toast(s: String) { message.tryEmit(s) }
@@ -428,23 +431,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             override fun onEvents(player: Player, events: Player.Events) = sync(player)
 
             override fun onPlayerError(error: PlaybackException) {
-                // A song that can't be played shouldn't stop the whole queue
-                val offline = !online.value
-                if (c.hasNextMediaItem()) {
-                    toast(if (offline) "No internet: skipping songs that aren't downloaded." else "Couldn't play that song, skipping to the next one.")
-                    c.seekToNext(); c.prepare(); c.play()
-                } else if (autoplay.value && !offline) {
-                    // Last song failed: let autoplay find more songs, then move on
-                    toast("Couldn't play that song, finding similar songs...")
-                    viewModelScope.launch {
+                // First retry this Audius track on another official node; only then advance the queue.
+                if (recoveringPlayback) return
+                recoveringPlayback = true
+                viewModelScope.launch {
+                    try {
+                    val index = c.currentMediaItemIndex
+                    val current = queue.getOrNull(index)
+                    val offline = !online.value
+                    if (!offline && current != null && current.localAudio == null && current.providerId == "audius") {
+                        val attempts = streamRetryCounts[current.id] ?: 0
+                        if (attempts < 2) {
+                            streamRetryCounts[current.id] = attempts + 1
+                            val failed = c.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                            val alternative = AudiusApi.resolveAlternativeStream(current, failed)
+                            if (alternative != null && index in queue.indices) {
+                                val repaired = current.copy(audioUrl = alternative)
+                                queue = queue.toMutableList().also { it[index] = repaired }
+                                queueList.value = queue
+                                val resumeAt = c.currentPosition.coerceAtLeast(0L)
+                                c.replaceMediaItem(index, repaired.toItem())
+                                c.seekTo(index, resumeAt)
+                                c.prepare(); c.play()
+                                toast("Reconnecting this track through another Audius stream node…")
+                                return@launch
+                            }
+                        }
+                    }
+                    if (c.hasNextMediaItem()) {
+                        toast(if (offline) "No internet: skipping songs that aren't downloaded." else "This stream is unavailable here; trying the next queue item.")
+                        c.seekToNext(); c.prepare(); c.play()
+                    } else if (autoplay.value && !offline) {
+                        toast("Couldn't play that song, finding similar songs...")
                         autoJob?.join()
                         autoFor = null
                         maybeAutoplay(c)
                         autoJob?.join()
                         if (c.hasNextMediaItem()) { c.seekToNext(); c.prepare(); c.play() }
+                    } else {
+                        toast(if (offline) "You are offline. Only downloaded songs can play." else "This track is unavailable or restricted by its creator.")
                     }
-                } else {
-                    toast(if (offline) "You are offline. Only downloaded songs can play." else "Couldn't play that song. Check your internet connection.")
+                    } finally {
+                        recoveringPlayback = false
+                    }
                 }
             }
         })
@@ -557,12 +586,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun play(list: List<Track>, index: Int) {
         val c = controller ?: return toast("The player isn't ready yet. Try again in a moment.")
         if (list.isEmpty()) return
+        val selectedIndex = index.coerceIn(0, list.lastIndex)
+        val generation = ++playRequestGeneration
+        streamRetryCounts.remove(list[selectedIndex].id)
         queue = list
         queueList.value = list
         autoIds.value = emptySet()
         autoFor = null
-        c.setMediaItems(list.map { resolve(it).toItem() }, index.coerceIn(0, list.lastIndex), 0L)
-        c.prepare(); c.play()
+        viewModelScope.launch {
+            val selected = resolve(list[selectedIndex])
+            val playableUrl = if (selected.localAudio != null) selected.localAudio else AudiusMusicProvider.resolvePlayback(selected)
+            if (generation != playRequestGeneration) return@launch
+            if (playableUrl.isNullOrBlank()) {
+                toast("This track cannot be streamed right now. It may be restricted or unavailable.")
+                return@launch
+            }
+            if (generation != playRequestGeneration) return@launch
+            val verified = if (selected.localAudio == null) selected.copy(audioUrl = playableUrl) else selected
+            queue = queue.toMutableList().also { it[selectedIndex] = verified }
+            queueList.value = queue
+            c.setMediaItems(queue.map { resolve(it).toItem() }, selectedIndex, 0L)
+            c.prepare(); c.play()
+        }
     }
 
     /**
