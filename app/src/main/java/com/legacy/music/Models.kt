@@ -47,6 +47,8 @@ data class Track(
     // Used by autoplay to find songs that fit the one that is playing
     val genre: String = "",
     val tags: String = "",
+    // Length in seconds (0 = unknown, older saved songs)
+    val duration: Int = 0,
 )
 
 /**

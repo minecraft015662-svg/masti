@@ -25,6 +25,8 @@
 - Home: "Quick picks" grid for one-tap playing
 - Smooth animations: animated screen transitions, bouncy press feedback, staggered list entrances, loading skeletons, equalizer bars on the playing song, animated mini player and full player
 
+- **Smarter search**: Indian songs rank first (exact title + artist > exact title > artist > similar), Hindi/Punjabi script and other spellings are understood (haseen = hasin, Devanagari/Gurmukhi -> Latin), duplicates are merged, unrelated songs are hidden. The exact title + artist is looked up in the public iTunes catalog (metadata only, no audio) and then searched on Audius. If an official song has no full-length stream, a short note says so instead of showing a wrong song.
+
 ## Setup (10 minutes)
 1. Create a project at https://supabase.com.
 2. Open the SQL Editor, paste the whole `supabase/full_setup.sql` and click Run.

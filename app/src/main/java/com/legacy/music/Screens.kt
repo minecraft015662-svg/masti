@@ -385,6 +385,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
     val albums by vm.albumResults.collectAsState()
     val albumSongs by vm.albumSongs.collectAsState()
     val searching by vm.searching.collectAsState()
+    val missing by vm.missingSongs.collectAsState()
     val recent by vm.recent.collectAsState()
     val history by vm.searchHistory.collectAsState()
     val explore by vm.explore.collectAsState()
@@ -513,7 +514,8 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                     Icon(Icons.Default.SearchOff, null, tint = Muted, modifier = Modifier.size(48.dp))
                     Text("No songs found", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
                     Text(
-                        "Try another spelling or the artist name.",
+                        if (missing.isEmpty()) "Try another spelling or the artist name."
+                        else "\"${missing.first()}\" exists, but no full-length stream of it is available in Nova's sources.",
                         color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
                     )
                 }
@@ -572,6 +574,12 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                 }
             }
 
+            if (results.isNotEmpty() && missing.isNotEmpty()) item {
+                Text(
+                    "Not available as a full song: ${missing.joinToString(", ")}",
+                    color = Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp),
+                )
+            }
             if (results.isNotEmpty()) {
                 item { SectionHeader("Songs", "${results.size} ${if (results.size == 1) "song" else "songs"}", {}, link = false) }
                 item {

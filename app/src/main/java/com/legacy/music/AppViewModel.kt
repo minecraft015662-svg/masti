@@ -62,6 +62,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val homeLoading = MutableStateFlow(true)
     val results = MutableStateFlow<List<Track>>(emptyList())
     val searching = MutableStateFlow(false)
+    /** Official songs that were found by name but have no full-length stream (shown as a note, never as a result). */
+    val missingSongs = MutableStateFlow<List<String>>(emptyList())
     val artistResults = MutableStateFlow<List<ArtistHit>>(emptyList())
     val albumResults = MutableStateFlow<List<AlbumHit>>(emptyList())
     val albumSongs = MutableStateFlow<List<Track>>(emptyList())
@@ -353,6 +355,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         artistResults.value = emptyList()
         albumResults.value = emptyList()
         albumSongs.value = emptyList()
+        missingSongs.value = emptyList()
         searching.value = false
         lastQuery = ""
     }
@@ -391,7 +394,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             searching.value = true
             // Songs, artists and albums are searched at the same time
             val (r, artists, albums) = coroutineScope {
-                val songs = async { runCatching { AudiusApi.search(query) } }
+                val songs = async { runCatching { AudiusApi.searchSmart(query) } }
                 val ar = async { runCatching { AudiusApi.searchArtists(query) }.getOrDefault(emptyList()) }
                 val al = async { runCatching { AudiusApi.searchAlbums(query) }.getOrDefault(emptyList()) }
                 Triple(songs.await(), ar.await(), al.await())
@@ -400,12 +403,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!isActive) return@launch
             lastQuery = query
             r.onSuccess {
-                results.value = it
+                results.value = it.tracks
+                missingSongs.value = it.missing
                 artistResults.value = artists
                 albumResults.value = albums
-                if (it.isEmpty() && artists.isEmpty() && albums.isEmpty()) toast("No songs found for \"$query\".")
+                if (it.tracks.isEmpty() && artists.isEmpty() && albums.isEmpty() && it.missing.isEmpty()) toast("No songs found for \"$query\".")
             }.onFailure {
                 results.value = emptyList()
+                missingSongs.value = emptyList()
                 artistResults.value = emptyList()
                 albumResults.value = emptyList()
                 toast("Search failed. Check your internet connection.")

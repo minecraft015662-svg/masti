@@ -65,6 +65,7 @@ private data class AudiusTrack(
     @SerialName("play_count") val playCount: Long = 0,
     val genre: String? = null,
     val tags: String? = null,
+    val duration: Int = 0,
 )
 
 /**
@@ -94,32 +95,99 @@ object AudiusApi {
     suspend fun trending(time: String = "week"): List<Track> =
         fetch("tracks/trending", mapOf("time" to time))
 
+    // ---------- Text helpers: Hindi / Punjabi script, spelling variants ----------
+
+    private val indicRange = Regex("[\\u0900-\\u0A7F]")
+
+    private val devaCons = arrayOf(
+        "k", "kh", "g", "gh", "ng", "ch", "chh", "j", "jh", "ny", "t", "th", "d", "dh", "n", "t", "th", "d", "dh", "n", "n",
+        "p", "ph", "b", "bh", "m", "y", "r", "r", "l", "l", "l", "v", "sh", "sh", "s", "h",
+    ) // U+0915..U+0939
+    private val devaNukta = arrayOf("q", "kh", "g", "j", "d", "dh", "f", "y") // U+0958..U+095F
+
+    private fun devaVowel(c: Int): String = when (c) {
+        0x0904, 0x0905, 0x0906 -> "a"
+        0x0907, 0x0908 -> "i"
+        0x0909, 0x090A -> "u"
+        0x090B -> "ri"
+        0x090D, 0x090E, 0x090F -> "e"
+        0x0910 -> "ai"
+        0x0911, 0x0912, 0x0913 -> "o"
+        0x0914 -> "au"
+        else -> ""
+    }
+
+    private fun devaMatra(c: Int): String = when (c) {
+        0x093E -> "a"
+        0x093F, 0x0940 -> "i"
+        0x0941, 0x0942 -> "u"
+        0x0943 -> "ri"
+        0x0945, 0x0946, 0x0947 -> "e"
+        0x0948 -> "ai"
+        0x0949, 0x094A, 0x094B -> "o"
+        0x094C -> "au"
+        else -> ""
+    }
+
+    /** Devanagari (Hindi) and Gurmukhi (Punjabi) to Latin letters, so "पल पल" finds "Pal Pal". Other text is unchanged. */
+    private fun translit(s: String): String {
+        if (!indicRange.containsMatchIn(s)) return s
+        // Gurmukhi (U+0A00..) has the same layout as Devanagari (U+0900..): shift it down
+        fun ch(k: Int): Int {
+            if (k >= s.length) return -1
+            val c = s[k].code
+            return if (c in 0x0A00..0x0A7F) c - 0x100 else c
+        }
+        val sb = StringBuilder()
+        var i = 0
+        while (i < s.length) {
+            val c = ch(i)
+            if (c in 0x0915..0x0939 || c in 0x0958..0x095F) {
+                sb.append(if (c <= 0x0939) devaCons[c - 0x0915] else devaNukta[c - 0x0958])
+                var j = i + 1
+                if (ch(j) == 0x093C) j++ // nukta
+                val n = ch(j)
+                when {
+                    n == 0x094D -> j++ // virama: no vowel
+                    n in 0x093E..0x094C -> {} // a vowel sign follows
+                    n in 0x0900..0x097F -> sb.append('a') // inside the word the consonant carries "a"
+                    // end of the word: the last "a" is not spoken (पल = pal)
+                }
+                i = j
+            } else {
+                when {
+                    c in 0x0904..0x0914 -> sb.append(devaVowel(c))
+                    c in 0x093E..0x094C -> sb.append(devaMatra(c))
+                    c == 0x0901 || c == 0x0902 -> sb.append('n')
+                    c == 0x0903 -> sb.append('h')
+                    c in 0x0966..0x096F -> sb.append(('0'.code + (c - 0x0966)).toChar())
+                    c in 0x0900..0x097F -> {} // other signs are skipped
+                    else -> sb.append(s[i])
+                }
+                i++
+            }
+        }
+        return sb.toString()
+    }
+
     private fun norm(s: String): String =
-        s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+        translit(s).lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
 
     /**
-     * Higher = better. An exact title always beats a merely popular song; popularity only orders songs
-     * that match equally well (its weight is capped so it can never push an exact match down).
+     * Sound-alike key: "haseen" / "hasin" / "haseeen", "heeriye" / "hiriye", "vailly" / "valley" end up (nearly)
+     * the same, so different spellings of Hindi / Punjabi words still match.
      */
-    private fun score(t: Track, q: String, tokens: List<String>): Double {
-        val title = norm(t.title)
-        val artist = norm(t.artist)
-        val hay = "$title $artist"
-        var s = 0.0
-        when {
-            title == q -> s += 200.0
-            title.startsWith("$q ") -> s += 140.0
-            " $title ".contains(" $q ") -> s += 110.0
-            title.contains(q) -> s += 80.0
-            " $hay ".contains(" $q ") -> s += 60.0
-        }
-        if (artist == q) s += 50.0
-        val words = hay.split(" ")
-        val matched = tokens.count { fuzzyHas(hay, words, it) }
-        s += 25.0 * matched / tokens.size
-        if (matched == tokens.size) s += 15.0
-        return s + minOf(kotlin.math.ln(1.0 + t.plays) * 3.0, 40.0)
+    private fun phon(w: String): String {
+        var x = w.lowercase()
+        x = x.replace("ph", "f").replace("w", "v").replace("z", "j").replace("q", "k").replace("x", "ks")
+            .replace("ee", "i").replace("ii", "i").replace("ea", "i").replace("oo", "u").replace("uu", "u")
+            .replace("aa", "a").replace("ey", "i").replace("ay", "ai")
+        x = Regex("(?<=[aeiou])h").replace(x, "") // kahani = kani
+        x = x.replace("e", "i").replace("y", "i")
+        return Regex("(.)\\1+").replace(x, "$1") // ll -> l, mm -> m
     }
+
+    private fun phonWords(s: String): String = s.split(" ").filter { it.isNotEmpty() }.joinToString(" ") { phon(it) }
 
     private fun edit(a: String, b: String): Int {
         if (a == b) return 0
@@ -135,21 +203,52 @@ object AudiusApi {
         return prev[b.length]
     }
 
-    /** A word matches when it is inside the text, or is one or two typos away from a word of the text. */
+    /** A word matches when it is inside the text, sounds the same, or is one or two typos away from a word of the text. */
     private fun fuzzyHas(hay: String, words: List<String>, token: String): Boolean {
-        // Whole word, or the start of a word (the last word is often still being typed)
         if (words.any { it == token || it.startsWith(token) }) return true
         // Inside a longer word only for longer tokens, so "pal" does not match "Pallavi" or "Capital"
         if (token.length >= 5 && hay.contains(token)) return true
+        val pt = phon(token)
+        if (words.any { phon(it) == pt }) return true
         if (token.length < 4) return false
         val allowed = if (token.length >= 7) 2 else 1
-        return words.any { w -> kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed }
+        return words.any { w ->
+            (kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed) ||
+                (pt.length >= 4 && edit(phon(w), pt) <= 1)
+        }
     }
 
     private fun matchedTokens(t: Track, tokens: List<String>): Int {
         val hay = "${norm(t.title)} ${norm(t.artist)}"
         val words = hay.split(" ")
         return tokens.count { fuzzyHas(hay, words, it) }
+    }
+
+    /**
+     * True when every typed word is found in the text. Each typed word uses up one word of the text, so
+     * "pal pal" needs two words (it is no longer shrunk to a single "pal" that matches "Palak" or "Pallavi").
+     * Only the last typed word may be the beginning of a word (still being typed); small typos and other
+     * spellings of the same sound are allowed.
+     */
+    private fun matchesAll(text: String, tokens: List<String>): Boolean {
+        val words = text.split(" ").filter { it.isNotEmpty() }.toMutableList()
+        for ((i, token) in tokens.withIndex()) {
+            val pt = phon(token)
+            var idx = words.indexOfFirst { it == token }
+            if (idx < 0 && i == tokens.lastIndex) idx = words.indexOfFirst { it.startsWith(token) }
+            if (idx < 0) idx = words.indexOfFirst { phon(it) == pt }
+            if (idx < 0 && i == tokens.lastIndex && pt.length >= 3) idx = words.indexOfFirst { phon(it).startsWith(pt) }
+            if (idx < 0 && token.length >= 4) {
+                val allowed = if (token.length >= 7) 2 else 1
+                idx = words.indexOfFirst { w ->
+                    (kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed) ||
+                        (pt.length >= 4 && edit(phon(w), pt) <= 1)
+                }
+            }
+            if (idx < 0) return false
+            words.removeAt(idx)
+        }
+        return true
     }
 
     /** Hindi / Punjabi names are spelled in many ways (hasen = haseen), so also try the common spellings. */
@@ -162,59 +261,139 @@ object AudiusApi {
         return out.take(4)
     }
 
+    // ---------- Official catalog (metadata only): what did the user really mean? ----------
+
+    private fun cleanTitle(t: String): String = phon(norm(t.substringBefore("(").substringBefore("[").substringBefore(" - ")))
+
+    private fun hitKey(h: CatalogHit) = cleanTitle(h.title) + "|" + phonWords(norm(h.artist))
+
+    /** A catalog song and an Audius track are the same song when the title and at least one artist word agree. */
+    private fun catMatch(t: Track, h: CatalogHit): Boolean {
+        val tk = cleanTitle(t.title)
+        val hk = cleanTitle(h.title)
+        if (hk.isEmpty() || tk.isEmpty()) return false
+        val titleOk = tk == hk || (hk.length >= 5 && edit(tk, hk) <= 1) || (hk.length >= 3 && tk.startsWith("$hk "))
+        if (!titleOk) return false
+        val ta = phonWords(norm(t.artist))
+        val ha = phonWords(norm(h.artist))
+        return ha.split(" ").any { it.length >= 3 && ta.contains(it) } || ta.split(" ").any { it.length >= 3 && ha.contains(it) }
+    }
+
+    // ---------- Ranking ----------
+
+    /** "pal pal afusic" / "afusic pal pal": the title is the exact title and the rest of the words are in the artist. */
+    private fun titleArtistPair(title: String, artist: String, tokens: List<String>): Boolean {
+        val aw = artist.split(" ")
+        fun inArtist(l: List<String>) = l.isNotEmpty() && l.all { w -> aw.any { it == w || it.startsWith(w) || phon(it) == phon(w) } }
+        for (k in 1 until tokens.size) {
+            if (title == tokens.take(k).joinToString(" ") && inArtist(tokens.drop(k))) return true
+            if (title == tokens.takeLast(k).joinToString(" ") && inArtist(tokens.dropLast(k))) return true
+        }
+        return false
+    }
+
     /**
-     * Search with our own ranking: songs whose title or artist really match the words come first,
-     * and unrelated songs are hidden. Results of "relevant" and "popular" sorting are merged.
+     * Higher = better. Order: exact title + artist, exact title, matching artist, similar songs.
+     * Indian songs get a head start, so an Indian exact match always beats an international exact match;
+     * popularity only orders songs that match equally well (its weight is capped).
      */
-    suspend fun search(raw: String): List<Track> = coroutineScope {
+    private fun score(t: Track, q: String, tokens: List<String>, cat: List<CatalogHit>): Double {
+        val title = norm(t.title)
+        val artist = norm(t.artist)
+        val hay = "$title $artist"
+        var s = 0.0
+        when {
+            title == q -> s += 200.0
+            title.startsWith("$q ") -> s += 140.0
+            " $title ".contains(" $q ") -> s += 110.0
+            title.contains(q) -> s += 80.0
+            " $hay ".contains(" $q ") -> s += 60.0
+            phon(title) == phon(q) -> s += 190.0 // same sound, other spelling
+        }
+        if (artist == q) s += 50.0
+        if (titleArtistPair(title, artist, tokens)) s += 260.0
+        val words = hay.split(" ")
+        val matched = tokens.count { fuzzyHas(hay, words, it) }
+        s += 25.0 * matched / tokens.size
+        if (matched == tokens.size) s += 15.0
+        if (t.indian) s += 60.0
+        if (cat.any { catMatch(t, it) }) s += 300.0
+        return s + minOf(kotlin.math.ln(1.0 + t.plays) * 3.0, 40.0)
+    }
+
+    /** Same song uploaded twice (or from two nodes): keep the best copy. */
+    private fun mergeDuplicates(list: List<Track>): List<Track> =
+        list.groupBy { phon(norm(it.title.substringBefore("(").substringBefore("["))) + "|" + phonWords(norm(it.artist)) }
+            .values.map { g -> g.maxByOrNull { it.plays } ?: g.first() }
+
+    /** Search result with the official songs that could not be found as a full stream. */
+    data class SearchOutcome(val tracks: List<Track>, val missing: List<String>)
+
+    suspend fun search(raw: String): List<Track> = searchSmart(raw, useCatalog = false).tracks
+
+    /**
+     * Search with our own ranking: songs whose title or artist really match the words come first (Indian songs
+     * first), unrelated songs are hidden, duplicates are merged. The catalog tells us the exact title + artist
+     * of what the user means, and that exact song is searched on Audius too.
+     */
+    suspend fun searchSmart(raw: String, useCatalog: Boolean = true): SearchOutcome = coroutineScope {
         val q = norm(raw)
         val tokens = q.split(" ").filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return@coroutineScope emptyList()
+        if (tokens.isEmpty()) return@coroutineScope SearchOutcome(emptyList(), emptyList())
+        // Hindi / Punjabi script is sent as Latin letters, the way most songs are named
+        val text = if (indicRange.containsMatchIn(raw)) q else raw.trim()
+
+        val catalog = if (useCatalog) async { CatalogApi.search(text) } else null
 
         suspend fun run(query: String, sort: String) =
             runCatching { fetch("tracks/search", mapOf("query" to query, "sort_method" to sort, "limit" to "50")) }
 
-        val first = listOf(async { run(raw.trim(), "relevant") }, async { run(raw.trim(), "popular") }).awaitAll()
+        val first = listOf(async { run(text, "relevant") }, async { run(text, "popular") }).awaitAll()
+        // The catalog is only a helper: if Audius failed completely the error is still shown
         if (first.all { it.isFailure }) throw first.first().exceptionOrNull() ?: IllegalStateException("Search failed")
         var pool = first.flatMap { it.getOrDefault(emptyList()) }
 
+        // Catalog songs that fit what was typed (title or artist words, other spellings allowed)
+        val cat = catalog?.await().orEmpty()
+            .filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) }
+            .distinctBy { hitKey(it) }
+            .take(3)
+
+        val extra = LinkedHashSet<String>()
+        cat.forEach { extra.add("${it.title.substringBefore("(").substringBefore(" - ").trim()} ${it.artist.substringBefore(",").substringBefore("&").trim()}") }
         // Few real matches (for example a long query with several song names): search the words separately too
         val strong = pool.count { matchedTokens(it, tokens) == tokens.size }
         if (strong < 8) {
-            val parts = (spellings(tokens) + (if (tokens.size > 1) listOf(tokens.take(2).joinToString(" ")) + tokens else emptyList()))
-                .distinct().take(6)
-            pool = pool + parts.map { p -> async { run(p, "relevant") } }.awaitAll().flatMap { it.getOrDefault(emptyList()) }
+            (spellings(tokens) + (if (tokens.size > 1) listOf(tokens.take(2).joinToString(" ")) + tokens else emptyList()))
+                .forEach { extra.add(it) }
+        }
+        extra.remove(text)
+        if (extra.isNotEmpty()) {
+            pool = pool + extra.take(7).map { p -> async { run(p, "relevant") } }.awaitAll().flatMap { it.getOrDefault(emptyList()) }
         }
 
         val unique = pool.distinctBy { it.id }
 
         // 1) Songs whose title/artist contain the typed words in the same order ("pal pal" -> "Pal Pal Dil Ke Paas")
         val phraseHits = unique.filter { " ${norm(it.title)} ${norm(it.artist)} ".contains(" $q ") }
-        // 2) Otherwise songs that contain every typed word (whole words, small typos allowed,
+        // 2) Otherwise songs that contain every typed word (whole words, other spellings and small typos allowed,
         //    the last word may still be half typed)
-        val result = phraseHits.ifEmpty { unique.filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) } }
-        // Nothing real matched: show nothing instead of unrelated songs.
-        result.sortedByDescending { score(it, q, tokens) }.take(60)
-    }
+        var result = phraseHits.ifEmpty { unique.filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) } }
+        // 3) Songs that are exactly a catalog song are always kept (the user may have typed a spelling we don't know)
+        result = (result + unique.filter { t -> cat.any { catMatch(t, it) } }).distinctBy { it.id }
 
-    /**
-     * True when every typed word is found in the text. Each typed word uses up one word of the text, so
-     * "pal pal" needs two words (it is no longer shrunk to a single "pal" that matches "Palak" or "Pallavi").
-     * Only the last typed word may be the beginning of a word (still being typed); small typos are allowed.
-     */
-    private fun matchesAll(text: String, tokens: List<String>): Boolean {
-        val words = text.split(" ").filter { it.isNotEmpty() }.toMutableList()
-        for ((i, token) in tokens.withIndex()) {
-            var idx = words.indexOfFirst { it == token }
-            if (idx < 0 && i == tokens.lastIndex) idx = words.indexOfFirst { it.startsWith(token) }
-            if (idx < 0 && token.length >= 4) {
-                val allowed = if (token.length >= 7) 2 else 1
-                idx = words.indexOfFirst { w -> kotlin.math.abs(w.length - token.length) <= allowed && edit(w, token) <= allowed }
-            }
-            if (idx < 0) return false
-            words.removeAt(idx)
-        }
-        return true
+        val scored = mergeDuplicates(result).map { it to score(it, q, tokens, cat) }.sortedByDescending { it.second }
+
+        // International songs only when they are really relevant: if an Indian song matches every word,
+        // foreign songs stay only when their title matches the typed words as a whole.
+        val hasIndianMatch = scored.any { (t, _) -> t.indian && matchedTokens(t, tokens) == tokens.size }
+        val finalList = scored.filter { (t, sc) -> !hasIndianMatch || t.indian || sc >= 110.0 }.map { it.first }.take(60)
+
+        // Official songs that have no full-length stream here: shown as a note, never as a fake result
+        val missing = cat.filter { h -> finalList.none { catMatch(it, h) } }
+            .map { "${it.title.substringBefore("(").substringBefore(" - ").trim()} - ${it.artist}" }
+            .distinct().take(2)
+        SearchOutcome(finalList, missing)
     }
 
 
@@ -461,6 +640,7 @@ object AudiusApi {
                         downloadAllowed = true,
                         plays = it.playCount,
                         indian = looksIndian(it),
+                        duration = it.duration,
                         genre = it.genre.orEmpty(),
                         tags = it.tags.orEmpty(),
                     )
