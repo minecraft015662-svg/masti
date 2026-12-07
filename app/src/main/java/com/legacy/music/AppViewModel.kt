@@ -65,6 +65,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val discoveryResults = MutableStateFlow<List<Track>>(emptyList())
     val mainstreamCatalogResults = MutableStateFlow<List<Track>>(emptyList())
     val searchDiagnostics = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val searchProviderErrors = MutableStateFlow<Map<String, String>>(emptyMap())
     private val musicRepository = MusicRepository()
     val searching = MutableStateFlow(false)
     /** Official songs that were found by name but have no full-length stream (shown as a note, never as a result). */
@@ -123,6 +124,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var searchJob: Job? = null
     private var lyricsJob: Job? = null
     private var lastQuery: String = ""
+    private var activeQuery: String = ""
     private var queue: List<Track> = emptyList()
     private var lastId: String? = null
 
@@ -364,12 +366,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         discoveryResults.value = emptyList()
         mainstreamCatalogResults.value = emptyList()
         searchDiagnostics.value = emptyMap()
+        searchProviderErrors.value = emptyMap()
         artistResults.value = emptyList()
         albumResults.value = emptyList()
         albumSongs.value = emptyList()
         missingSongs.value = emptyList()
         searching.value = false
         lastQuery = ""
+        activeQuery = ""
     }
 
     /** Loads the songs of the album shown under "Album songs" (null clears them). */
@@ -400,10 +404,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val query = q.trim()
         if (query.isBlank()) return
         if (save) addHistory(query)
-        if (query == lastQuery && results.value.isNotEmpty()) return
+        if (query.equals(lastQuery, ignoreCase = true) && (results.value.isNotEmpty() || mainstreamCatalogResults.value.isNotEmpty())) return
+        if (query.equals(activeQuery, ignoreCase = true) && searchJob?.isActive == true) return
         searchJob?.cancel()
+        activeQuery = query
         searchJob = viewModelScope.launch {
             searching.value = true
+            // Clear query-bound rows immediately so a slower previous query cannot remain visible
+            // while the new query is loading.
+            results.value = emptyList()
+            exactMatchResults.value = emptyList()
+            discoveryResults.value = emptyList()
+            mainstreamCatalogResults.value = emptyList()
+            searchDiagnostics.value = emptyMap()
+            searchProviderErrors.value = emptyMap()
+            missingSongs.value = emptyList()
+            artistResults.value = emptyList()
+            albumResults.value = emptyList()
             // Songs, artists and albums are searched at the same time
             val (r, artists, albums) = coroutineScope {
                 val songs = async { runCatching { musicRepository.search(query) } }
@@ -432,15 +449,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 results.value = playable.map { it.track }
                 missingSongs.value = hybrid.mainstreamCatalog.map { it.title }.distinct()
                 searchDiagnostics.value = hybrid.providerCounts
+                searchProviderErrors.value = hybrid.providerErrors
                 artistResults.value = artists
                 albumResults.value = albums
-                if (playable.isEmpty() && artists.isEmpty() && albums.isEmpty() && hybrid.mainstreamCatalog.isEmpty()) toast("No verified catalog results found for \"$query\".")
+                if (playable.isEmpty() && artists.isEmpty() && albums.isEmpty() && hybrid.mainstreamCatalog.isEmpty() && hybrid.providerErrors.isEmpty()) toast("No catalog results found for \"$query\".")
             }.onFailure {
                 results.value = emptyList()
                 exactMatchResults.value = emptyList()
                 discoveryResults.value = emptyList()
                 mainstreamCatalogResults.value = emptyList()
                 searchDiagnostics.value = emptyMap()
+                searchProviderErrors.value = mapOf("search" to (it.javaClass.simpleName.ifBlank { "UnknownError" }))
                 missingSongs.value = emptyList()
                 artistResults.value = emptyList()
                 albumResults.value = emptyList()

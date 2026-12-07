@@ -1,15 +1,28 @@
 package com.legacy.music
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import okhttp3.Response as OkHttpResponse
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import java.util.concurrent.atomic.AtomicReference
 
 /** A commercial-catalog record. It is metadata only: preview URLs are deliberately not modelled. */
 data class SongMetadata(
@@ -32,43 +45,130 @@ interface MetadataProvider {
 /** Apple iTunes Search API is used strictly for identification and metadata, never playback. */
 object ITunesMetadataProvider : MetadataProvider {
     override val id = "itunes-metadata"
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val client = AudiusApi.http.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS).build()
 
-    @Serializable private data class Response(val results: List<Item> = emptyList())
+    @Serializable private data class ITunesResponse(
+        val resultCount: Int? = null,
+        val results: List<Item>? = null,
+    )
     @Serializable private data class Item(
-        @SerialName("trackId") val trackId: Long = 0,
-        @SerialName("trackName") val trackName: String = "",
-        @SerialName("artistName") val artistName: String = "",
-        @SerialName("collectionName") val collectionName: String = "",
-        @SerialName("artworkUrl100") val artworkUrl100: String = "",
-        @SerialName("trackTimeMillis") val trackTimeMillis: Long = 0,
-        @SerialName("releaseDate") val releaseDate: String = "",
-        @SerialName("primaryGenreName") val primaryGenreName: String = "",
+        @SerialName("kind") val kind: String? = null,
+        @SerialName("trackId") val trackId: Long? = null,
+        @SerialName("trackName") val trackName: String? = null,
+        @SerialName("artistName") val artistName: String? = null,
+        @SerialName("collectionName") val collectionName: String? = null,
+        @SerialName("artworkUrl100") val artworkUrl100: String? = null,
+        @SerialName("trackTimeMillis") val trackTimeMillis: Long? = null,
+        @SerialName("releaseDate") val releaseDate: String? = null,
+        @SerialName("primaryGenreName") val primaryGenreName: String? = null,
     )
 
-    override suspend fun search(query: String): List<SongMetadata> {
+    /**
+     * OkHttp execute() is blocking. This method is called by a ViewModel coroutine which normally
+     * starts on Dispatchers.Main; doing execute() there throws NetworkOnMainThreadException.
+     * Keep the entire request and decode on IO so the error cannot be silently converted into
+     * an empty catalog result.
+     */
+    override suspend fun search(query: String): List<SongMetadata> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        require(cleanQuery.isNotEmpty()) { "iTunes query is blank" }
+
+        val primary = searchCountry(cleanQuery, "IN")
+        if (primary.isNotEmpty()) {
+            android.util.Log.i("NovaSearch", "provider=itunes country=IN query=$cleanQuery results=${primary.size}")
+            primary
+        } else {
+            // Some tracks are not indexed in every storefront. A US fallback is metadata-only
+            // and still does not provide any right to stream the recording.
+            val fallback = searchCountry(cleanQuery, "US")
+            android.util.Log.i("NovaSearch", "provider=itunes country=US fallback=true query=$cleanQuery results=${fallback.size}")
+            fallback
+        }
+    }
+
+    /** Cancellable OkHttp bridge: cancelling a newer search aborts the previous HTTP call. */
+    private suspend fun Call.awaitResponse(): OkHttpResponse = suspendCancellableCoroutine { continuation ->
+        val deliveredResponse = AtomicReference<OkHttpResponse?>(null)
+        continuation.invokeOnCancellation {
+            cancel()
+            deliveredResponse.getAndSet(null)?.close()
+        }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, error: IOException) {
+                if (continuation.isActive) continuation.resumeWithException(error)
+            }
+
+            override fun onResponse(call: Call, response: OkHttpResponse) {
+                deliveredResponse.set(response)
+                if (continuation.isActive) {
+                    try {
+                        continuation.resume(response)
+                    } catch (_: IllegalStateException) {
+                        deliveredResponse.getAndSet(null)?.close()
+                    }
+                } else {
+                    deliveredResponse.getAndSet(null)?.close()
+                }
+            }
+        })
+    }
+
+    private suspend fun searchCountry(query: String, country: String): List<SongMetadata> {
         val url = "https://itunes.apple.com/search".toHttpUrl().newBuilder()
             .addQueryParameter("term", query)
             .addQueryParameter("entity", "song")
             .addQueryParameter("media", "music")
-            .addQueryParameter("country", "IN")
+            .addQueryParameter("country", country)
             .addQueryParameter("limit", "50")
             .build()
-        val request = Request.Builder().url(url).header("User-Agent", "NOVA-MUSIC/2.2").get().build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw java.io.IOException("iTunes metadata HTTP ${response.code}")
+        val request = Request.Builder().url(url)
+            .header("User-Agent", "NOVA-MUSIC/3.0")
+            .header("Accept", "application/json")
+            .get().build()
+
+        client.newCall(request).awaitResponse().use { response ->
+            if (!response.isSuccessful) throw IOException("iTunes metadata HTTP ${response.code} country=$country")
             val payload = response.body?.string().orEmpty()
-            return json.decodeFromString<Response>(payload).results
-                .filter { it.trackId > 0 && it.trackName.isNotBlank() && it.artistName.isNotBlank() }
-                .map { item -> SongMetadata(
-                    id = item.trackId.toString(), title = item.trackName, artist = item.artistName,
-                    album = item.collectionName, artwork = item.artworkUrl100.replace("100x100bb", "600x600bb"),
-                    durationMs = item.trackTimeMillis, releaseDate = item.releaseDate,
-                    genre = item.primaryGenreName,
-                ) }
+            if (payload.isBlank()) throw IOException("iTunes metadata returned an empty HTTP ${response.code} body")
+
+            val root = runCatching { json.parseToJsonElement(payload) as? JsonObject }.getOrNull()
+                ?: throw IOException("iTunes metadata response was not a JSON object")
+            // HTTP 200 is not enough: Apple must return the documented results array.
+            if (root["results"] !is JsonArray) {
+                throw IOException("iTunes metadata HTTP 200 response did not contain a results array")
+            }
+            val decoded = runCatching { json.decodeFromString<ITunesResponse>(payload) }
+                .getOrElse { throw IOException("Could not parse iTunes metadata JSON", it) }
+            val items = decoded.results
+                ?: throw IOException("iTunes metadata results array was null")
+
+            if ((decoded.resultCount ?: items.size) > 0 && items.isEmpty()) {
+                throw IOException("iTunes resultCount was nonzero but no records were parsed")
+            }
+            android.util.Log.d("NovaSearch", "provider=itunes country=$country query=$query resultCount=${decoded.resultCount ?: -1} parsed=${items.size}")
+
+            return items.asSequence()
+                .filter { it.trackId != null && it.trackId > 0L }
+                .filter { it.kind.isNullOrBlank() || it.kind.equals("song", ignoreCase = true) }
+                .filter { !it.trackName.isNullOrBlank() && !it.artistName.isNullOrBlank() }
+                .map { item ->
+                    val artwork = item.artworkUrl100.orEmpty()
+                    SongMetadata(
+                        id = item.trackId!!.toString(),
+                        title = item.trackName!!.trim(),
+                        artist = item.artistName!!.trim(),
+                        album = item.collectionName.orEmpty().trim(),
+                        artwork = artwork.replace(Regex("\\d+x\\d+bb"), "600x600bb"),
+                        durationMs = item.trackTimeMillis?.coerceAtLeast(0L) ?: 0L,
+                        releaseDate = item.releaseDate.orEmpty(),
+                        genre = item.primaryGenreName.orEmpty(),
+                    )
+                }
+                .distinctBy { it.id }
+                .toList()
         }
     }
 }
@@ -98,6 +198,7 @@ data class HybridSearchResult(
     val discoveryResults: List<MatchedSong>,
     val mainstreamCatalog: List<SongMetadata>,
     val providerCounts: Map<String, Int>,
+    val providerErrors: Map<String, String> = emptyMap(),
 )
 
 /** A query-keyed TTL cache. Failures and empty pages are not cached. */
@@ -162,6 +263,24 @@ object SongMatcher {
         return (title + album + duration + version).coerceIn(0, 100)
     }
 
+    /** A fallback title-only relevance check used only when metadata discovery itself is unavailable. */
+    fun scoreQueryTitle(query: String, candidateTitle: String): Int {
+        val q = norm(query)
+        val title = norm(candidateTitle)
+        if (q.isBlank() || title.isBlank()) return 0
+        if (q == title) return 80
+        if (q.length >= 4 && (title.contains(q) || q.contains(title))) return 60
+        val tokens = q.split(" ").filter { it.length >= 2 }.distinct()
+        if (tokens.isEmpty()) return 0
+        val matched = tokens.count { token -> title.split(" ").any { it == token || (token.length >= 4 && it.startsWith(token)) } }
+        val ratio = matched.toDouble() / tokens.size
+        return when {
+            ratio >= 0.80 -> 50
+            ratio >= 0.60 -> 35
+            else -> 0
+        }
+    }
+
     fun hasVerifiedArtistIdentity(metadata: SongMetadata, candidate: Track): Boolean = false
 }
 
@@ -171,35 +290,72 @@ object MusicSearchManager {
     private val audioProviders: List<FreeCatalogProvider> = listOf(AudiusFreeCatalogProvider)
 
     suspend fun search(query: String): HybridSearchResult = coroutineScope {
-        val normalized = query.trim().lowercase(Locale.ROOT)
+        val normalized = query.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
         require(normalized.isNotBlank()) { "Search query is empty" }
-        val cacheKey = "hybrid:v2:$normalized"
+        // v3 intentionally invalidates the previous empty-result cache entries.
+        val cacheKey = "hybrid:v3:$normalized"
         SearchCache.get<HybridSearchResult>(cacheKey)?.let { return@coroutineScope it }
 
         val metadataJobs = metadataProviders.map { provider -> async {
-            runCatching { provider.id to provider.search(query) }
-                .onFailure { android.util.Log.w("NovaSearch", "provider=${provider.id} query=$query error=${it.javaClass.simpleName}") }
+            val result = runCatching { provider.id to provider.search(query) }
+            result.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                android.util.Log.w("NovaSearch", "provider=${provider.id} query=$query error=${it.javaClass.simpleName} message=${it.message}")
+            }
         } }
         val audioJobs = audioProviders.map { provider -> async {
-            runCatching { provider.id to provider.search(query) }
-                .onFailure { android.util.Log.w("NovaSearch", "provider=${provider.id} query=$query error=${it.javaClass.simpleName}") }
+            val result = runCatching { provider.id to provider.search(query) }
+            result.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                android.util.Log.w("NovaSearch", "provider=${provider.id} query=$query error=${it.javaClass.simpleName} message=${it.message}")
+            }
         } }
-        val metadataResponses = metadataJobs.mapNotNull { it.await().getOrNull() }
-        val audioResponses = audioJobs.mapNotNull { it.await().getOrNull() }
+        val metadataResults = metadataJobs.map { it.await() }
+        val audioResults = audioJobs.map { it.await() }
+        val metadataResponses = metadataResults.mapNotNull { it.getOrNull() }
+        val audioResponses = audioResults.mapNotNull { it.getOrNull() }
+        val providerErrors = buildMap {
+            metadataResults.forEachIndexed { index, result ->
+                result.exceptionOrNull()?.let { put(metadataProviders[index].id, it.javaClass.simpleName) }
+            }
+            audioResults.forEachIndexed { index, result ->
+                result.exceptionOrNull()?.let { put(audioProviders[index].id, it.javaClass.simpleName) }
+            }
+        }
         val metadata = metadataResponses.flatMap { it.second }.distinctBy { it.id }
         val audio = audioResponses.flatMap { it.second }.distinctBy { "${it.providerId}:${it.id}" }
+
         metadataResponses.forEach { (provider, records) ->
-            records.take(100).forEach { item -> android.util.Log.d("NovaSearch", "query=$query provider=$provider metadata_title=${item.title} artist=${item.artist} album=${item.album} durationMs=${item.durationMs}") }
+            android.util.Log.i("NovaSearch", "query=$query provider=$provider result_count=${records.size}")
+            records.take(100).forEach { item ->
+                android.util.Log.d("NovaSearch", "query=$query provider=$provider metadata_title=${item.title} artist=${item.artist} album=${item.album} durationMs=${item.durationMs}")
+            }
         }
         audioResponses.forEach { (provider, records) ->
-            records.take(100).forEach { item -> android.util.Log.d("NovaSearch", "query=$query provider=$provider audio_title=${item.title} uploader=${item.artist} durationSec=${item.duration}") }
+            android.util.Log.i("NovaSearch", "query=$query provider=$provider result_count=${records.size}")
+            records.take(100).forEach { item ->
+                android.util.Log.d("NovaSearch", "query=$query provider=$provider audio_title=${item.title} uploader=${item.artist} durationSec=${item.duration}")
+            }
         }
 
         val exact = mutableListOf<MatchedSong>()
         val discovery = mutableListOf<MatchedSong>()
         val unmatchedMetadata = metadata.toMutableList()
-        for (candidate in audio) {
+        // Rank/filter candidates before probing stream URLs. The old ordering probed every
+        // returned Audius record (including unrelated titles) and only then discarded it.
+        val relevantCandidates = audio.mapNotNull { candidate ->
             val match = metadata.map { it to SongMatcher.score(it, candidate) }.maxByOrNull { it.second }
+            val meta = match?.first
+            val metadataScore = match?.second ?: 0
+            val queryScore = if (meta == null) SongMatcher.scoreQueryTitle(query, candidate.title) else 0
+            val relevant = if (meta == null) queryScore >= 45 else metadataScore >= 30
+            if (!relevant) {
+                android.util.Log.i("NovaSearch", "query=$query provider=${candidate.providerId} title=${candidate.title} score=${if (meta == null) queryScore else metadataScore} reason=title_not_matched")
+                null
+            } else Triple(candidate, meta, if (meta == null) queryScore else metadataScore)
+        }.sortedByDescending { it.third }.take(30)
+
+        for ((candidate, meta, score) in relevantCandidates) {
             val rightsAllowed = TrackRightsVerifier.canAttemptAudius(candidate)
             val rightsUrl = if (rightsAllowed) StreamResolver.resolve(candidate) else null
             val status = when {
@@ -213,22 +369,15 @@ object MusicSearchManager {
                 playbackStatus = status.name,
                 originalRecordingVerified = false,
             )
-            val meta = match?.first
-            val score = match?.second ?: 0
-            // Discovery still needs a real title relationship. Album/duration similarity alone
-            // must never surface a different song, and fuzzy provider hits with no metadata title
-            // match are discarded rather than shown as recommendations for this query.
-            if (meta == null || score < 30) {
-                android.util.Log.i("NovaSearch", "query=$query provider=${candidate.providerId} title=${candidate.title} score=$score stream=${status.name} reason=title_not_matched")
-                continue
-            }
-            val identity = score >= 90 && SongMatcher.hasVerifiedArtistIdentity(meta, candidate)
+            // Uploader identity is never used as singer identity. Exact Match requires independent
+            // performer evidence plus a permitted and reachable stream.
+            val identity = meta != null && score >= 90 && SongMatcher.hasVerifiedArtistIdentity(meta, candidate)
             if (identity && status == TrackPlaybackStatus.PLAYABLE) {
                 exact += MatchedSong(enriched, SearchCategory.EXACT_MATCH, status, score, "Title, artist and authorized stream verified")
                 unmatchedMetadata.removeAll { it.id == meta!!.id }
             } else {
                 discovery += MatchedSong(enriched, SearchCategory.DISCOVERY, status, score,
-                    if (meta == null) "No reliable metadata identity match" else "Title similarity only; performer/version not verified")
+                    if (meta == null) "Title-only discovery; metadata identity unavailable" else "Title similarity only; performer/version not verified")
             }
             android.util.Log.i("NovaSearch", "query=$query provider=${candidate.providerId} title=${candidate.title} score=$score stream=${status.name} reason=${if (!rightsAllowed) TrackRightsVerifier.rejectionReason(candidate) else if (rightsUrl == null) "stream_probe_failed" else if (identity) "identity_verified" else "identity_unverified"}")
         }
@@ -237,9 +386,12 @@ object MusicSearchManager {
             discoveryResults = discovery.sortedByDescending { it.score },
             mainstreamCatalog = unmatchedMetadata,
             providerCounts = metadataResponses.associate { it.first to it.second.size } + audioResponses.associate { it.first to it.second.size },
+            providerErrors = providerErrors,
         )
-        SearchCache.put(cacheKey, result)
-        android.util.Log.i("NovaSearch", "query=$query providers=${result.providerCounts} exact=${exact.size} discovery=${discovery.size} mainstream=${unmatchedMetadata.size}")
+        // Do not persist an empty result or a partial response where a provider failed. Otherwise
+        // a transient outage hides valid results for the cache TTL and prevents that provider retry.
+        if (providerErrors.isEmpty() && (metadata.isNotEmpty() || audio.isNotEmpty())) SearchCache.put(cacheKey, result)
+        android.util.Log.i("NovaSearch", "query=$query providers=${result.providerCounts} provider_errors=${result.providerErrors} exact=${exact.size} discovery=${discovery.size} mainstream=${unmatchedMetadata.size}")
         result
     }
 }

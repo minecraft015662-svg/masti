@@ -385,6 +385,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
     val discoveryTracks by vm.discoveryResults.collectAsState()
     val mainstreamTracks by vm.mainstreamCatalogResults.collectAsState()
     val providerCounts by vm.searchDiagnostics.collectAsState()
+    val providerErrors by vm.searchProviderErrors.collectAsState()
     val artistHits by vm.artistResults.collectAsState()
     val albums by vm.albumResults.collectAsState()
     val albumSongs by vm.albumSongs.collectAsState()
@@ -412,8 +413,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
     LaunchedEffect(Unit) { vm.ensureExplore() }
     // Live search: starts by itself shortly after you stop typing
     LaunchedEffect(q) {
-        if (q.isBlank()) vm.clearResults()
-        else if (online) { delay(450); vm.search(q, save = false) }
+        // Cancel/clear the prior query immediately; the ViewModel also cancels the underlying
+        // iTunes OkHttp call so late metadata cannot overwrite the newer input.
+        vm.clearResults()
+        if (q.isNotBlank() && online) { delay(600); vm.search(q, save = false) }
     }
 
     // The album under "Album songs": the first (most played) album, or the one the person tapped
@@ -511,17 +514,26 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             }
         } else {
             // ----- Results: Artist, Album, Album songs, then every matching song (most played first) -----
-            val hasAny = results.isNotEmpty() || artistHits.isNotEmpty() || albums.isNotEmpty()
+            // Metadata-only mainstream catalog entries are valid search results. They must count
+            // as content even when no authorized free audio stream exists.
+            val hasAny = results.isNotEmpty() || exactMatches.isNotEmpty() || discoveryTracks.isNotEmpty() ||
+                mainstreamTracks.isNotEmpty() || artistHits.isNotEmpty() || albums.isNotEmpty()
             if (searching && !hasAny) items(5) { SkeletonRow() }
             if (!searching && !hasAny) item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.SearchOff, null, tint = Muted, modifier = Modifier.size(48.dp))
-                    Text("No songs found", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-                    Text(
-                        if (missing.isEmpty()) "Try another spelling or the artist name."
-                        else "\"${missing.first()}\" exists, but no full-length stream of it is available in Nova's sources.",
-                        color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
-                    )
+                    Text(if (providerErrors.isNotEmpty()) "Search incomplete" else "No songs found",
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+                    val message = when {
+                        providerErrors.isNotEmpty() -> "One or more catalog providers could not be reached, so results may be incomplete. Check your connection and try again."
+                        missing.isNotEmpty() -> "\"${missing.first()}\" exists, but no authorized full-length stream was found in Nova's sources."
+                        else -> "Try another spelling or include the artist name."
+                    }
+                    Text(message, color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+                    if (providerErrors.isNotEmpty()) {
+                        Text("Provider diagnostics: ${providerErrors.entries.joinToString { "${it.key} (${it.value})" }}",
+                            color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
             }
 
@@ -583,6 +595,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                 Text("Catalog results · ${providerCounts.entries.joinToString(" · ") { "${it.key}: ${it.value}" }}",
                     color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
+            if (providerErrors.isNotEmpty() && hasAny) item {
+                Text("Some catalogs could not be reached: ${providerErrors.entries.joinToString { "${it.key} (${it.value})" }}",
+                    color = Muted, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
             if (exactMatches.isNotEmpty()) {
                 item { SectionHeader("Exact Match", "${exactMatches.size}", {}, link = false) }
                 itemsIndexed(exactMatches) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(exactMatches, i) } }
@@ -611,7 +627,8 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                             Text("${t.artist} · ${t.album}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("METADATA_ONLY · No authorized free stream found", color = Muted, fontSize = 10.sp)
+                            val durationLabel = if (t.duration > 0) "${t.duration / 60}:${(t.duration % 60).toString().padStart(2, '0')}" else "Duration unavailable"
+                            Text("$durationLabel · METADATA_ONLY · No authorized free stream found", color = Muted, fontSize = 10.sp)
                         }
                     }
                 }

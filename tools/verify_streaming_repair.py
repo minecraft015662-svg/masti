@@ -31,12 +31,13 @@ checks = {
     "metadata-only catalog UI is non-playable": 'Mainstream Catalog · Metadata only' in ui and 'METADATA_ONLY · No authorized free stream found' in ui,
     "search diagnostics include provider result counts": 'providerCounts' in hybrid and 'NovaSearch' in hybrid,
     "embedded YouTube key removed": not (SRC / "YoutubeConfig.kt").exists(),
-    "discovery rejects candidates without title relationship": "score < 30" in hybrid and "reason=title_not_matched" in hybrid,
+    "discovery rejects candidates without title relationship": "metadataScore >= 30" in hybrid and "queryScore >= 45" in hybrid and "reason=title_not_matched" in hybrid,
     "uploader accounts are not presented as verified singers": 'SectionHeader("Audius creators"' in ui and 'Text("Creator account"' in ui,
     "five destination navigation includes playlists": '"Playlists"' in (SRC / "Ui.kt").read_text() and "PlaylistsHubScreen(vm)" in (SRC / "Ui.kt").read_text(),
     "playlist destination preserves create and liked-songs actions": 'open(Overlay.NewPlaylist)' in ui and 'open(Overlay.Liked)' in ui,
 }
 for name, passed in checks.items():
     print(("PASS" if passed else "FAIL") + "  " + name)
+print(f"\n{sum(checks.values())}/{len(checks)} checks passed")
 if not all(checks.values()):
     raise SystemExit(1)
