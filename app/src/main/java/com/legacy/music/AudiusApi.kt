@@ -354,10 +354,17 @@ object AudiusApi {
         var pool = first.flatMap { it.getOrDefault(emptyList()) }
 
         // Catalog songs that fit what was typed (title or artist words, other spellings allowed)
-        val cat = catalog?.await().orEmpty()
+        var cat = catalog?.await().orEmpty()
             .filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) }
             .distinctBy { hitKey(it) }
             .take(3)
+        // The official catalog does not know it (new / independent release): ask YouTube for the exact name
+        if (useCatalog && cat.isEmpty()) {
+            cat = CatalogApi.searchYoutube(text)
+                .filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) }
+                .distinctBy { hitKey(it) }
+                .take(3)
+        }
 
         val extra = LinkedHashSet<String>()
         cat.forEach { extra.add("${it.title.substringBefore("(").substringBefore(" - ").trim()} ${it.artist.substringBefore(",").substringBefore("&").trim()}") }
@@ -391,8 +398,9 @@ object AudiusApi {
 
         // Official songs that have no full-length stream here: shown as a note, never as a fake result
         val missing = cat.filter { h -> finalList.none { catMatch(it, h) } }
+            .distinctBy { cleanTitle(it.title) }
             .map { "${it.title.substringBefore("(").substringBefore(" - ").trim()} - ${it.artist}" }
-            .distinct().take(2)
+            .take(2)
         SearchOutcome(finalList, missing)
     }
 
