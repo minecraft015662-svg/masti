@@ -76,6 +76,8 @@ private data class AudiusTrack(
     @SerialName("access_authorities") val accessAuthorities: List<String> = emptyList(),
     @SerialName("stream_conditions") val streamConditions: JsonElement? = null,
     @SerialName("is_downloadable") val isDownloadable: Boolean = false,
+    @SerialName("remix_of") val remixOf: JsonElement? = null,
+    val license: String? = null,
     val permalink: String = "",
     @SerialName("play_count") val playCount: Long = 0,
     val genre: String? = null,
@@ -402,8 +404,13 @@ object AudiusApi {
 
         // Search the Audius public catalog directly. External catalog links are not playback sources.
 
-        suspend fun run(query: String, sort: String) =
-            runCatching { fetch("tracks/search", mapOf("query" to query, "sort_method" to sort, "limit" to "50")) }
+        suspend fun run(query: String, sort: String) = runCatching {
+            // Audius uses offset/limit pagination. Fetch three pages per query rather than
+            // treating the first 50 records as the entire catalog response.
+            (0..2).map { page ->
+                fetch("tracks/search", mapOf("query" to query, "sort_method" to sort, "limit" to "50", "offset" to (page * 50).toString()))
+            }.flatten()
+        }
 
         val first = listOf(async { run(text, "relevant") }, async { run(text, "popular") }).awaitAll()
         // If Audius failed completely, preserve the network error rather than showing empty/fake results.
@@ -435,7 +442,7 @@ object AudiusApi {
         // International songs only when they are really relevant: if an Indian song matches every word,
         // foreign songs stay only when their title matches the typed words as a whole.
         val hasIndianMatch = scored.any { (t, _) -> t.indian && matchedTokens(t, tokens) == tokens.size }
-        val finalList = scored.filter { (t, sc) -> !hasIndianMatch || t.indian || sc >= 110.0 }.map { it.first }.take(60)
+        val finalList = scored.filter { (t, sc) -> !hasIndianMatch || t.indian || sc >= 110.0 }.map { it.first }.take(100)
 
         SearchOutcome(finalList, emptyList())
     }
@@ -689,14 +696,26 @@ object AudiusApi {
         http.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
             if (!response.isSuccessful) throw java.io.IOException("Audius HTTP ${response.code} from $node")
             val tracks = json.decodeFromString<AudiusResponse>(response.body?.string().orEmpty()).data
-            return tracks
-                // Never infer public stream access from missing fields. Explicitly streamable and ungated only.
-                .filter {
-                    it.isStreamable.isExplicitTrue() && !it.isStreamGated && !it.isUnlisted &&
-                        it.allowedApiKeys.isEmpty() && it.accessAuthorities.isEmpty() &&
-                        (it.streamConditions == null || it.streamConditions is JsonNull ||
-                            (it.streamConditions is JsonObject && it.streamConditions.isEmpty()))
+            val eligible = tracks.filter {
+                it.isStreamable.isExplicitTrue() && !it.isStreamGated && !it.isUnlisted &&
+                    it.allowedApiKeys.isEmpty() && it.accessAuthorities.isEmpty() &&
+                    (it.streamConditions == null || it.streamConditions is JsonNull ||
+                        (it.streamConditions is JsonObject && it.streamConditions.isEmpty()))
+            }
+            android.util.Log.i("NovaSearch", "provider=audius endpoint=$path node=$node returned=${tracks.size} eligible=${eligible.size} rejected=${tracks.size - eligible.size}")
+            tracks.filterNot { it in eligible }.take(80).forEach { item ->
+                val reason = when {
+                    !item.isStreamable.isExplicitTrue() -> "not_explicitly_streamable"
+                    item.isStreamGated -> "stream_gated"
+                    item.isUnlisted -> "unlisted"
+                    item.allowedApiKeys.isNotEmpty() -> "api_key_restricted"
+                    item.accessAuthorities.isNotEmpty() -> "access_authority_restricted"
+                    item.streamConditions != null && item.streamConditions !is JsonNull && !(item.streamConditions is JsonObject && item.streamConditions.isEmpty()) -> "stream_conditions_present"
+                    else -> "provider_restriction"
                 }
+                android.util.Log.d("NovaSearch", "provider=audius title=${item.title} status=RESTRICTED reason=$reason")
+            }
+            return eligible
                 .map { item ->
                     val stream = streamUrl(node, item.id)
                     Track(
@@ -718,6 +737,9 @@ object AudiusApi {
                         attributionUrl = item.permalink,
                         providerTermsUrl = "https://audius.co/terms-of-service",
                         licenseNotice = "Audius API streaming is enabled for this track; this is not a blanket redistribution licence.",
+                        versionLabel = if (item.remixOf != null && item.remixOf !is JsonNull) "Remix" else "Unverified",
+                        playbackStatus = "UNVERIFIED",
+                        providerLicense = item.license.orEmpty(),
                     )
                 }
         }

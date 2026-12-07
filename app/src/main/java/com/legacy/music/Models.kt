@@ -57,6 +57,13 @@ data class Track(
     val attributionUrl: String = "",
     val providerTermsUrl: String = "https://audius.co/terms-of-service",
     val licenseNotice: String = "Audius API streaming is enabled for this track; this is not a blanket redistribution licence.",
+    // Hybrid-search provenance. Metadata-only catalog entries never carry an audio URL.
+    val language: String = "",
+    val versionLabel: String = "Unverified",
+    val playbackStatus: String = "UNVERIFIED",
+    val metadataId: String = "",
+    val originalRecordingVerified: Boolean = false,
+    val providerLicense: String = "",
 )
 
 /** Use the exact provider URL resolved for this track. Never reconstruct it from mutable global state. */

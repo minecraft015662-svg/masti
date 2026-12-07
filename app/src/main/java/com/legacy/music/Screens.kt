@@ -381,6 +381,10 @@ private fun AlbumTile(a: AlbumHit, selected: Boolean, modifier: Modifier = Modif
 @Composable
 fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit = {}) {
     val results by vm.results.collectAsState()
+    val exactMatches by vm.exactMatchResults.collectAsState()
+    val discoveryTracks by vm.discoveryResults.collectAsState()
+    val mainstreamTracks by vm.mainstreamCatalogResults.collectAsState()
+    val providerCounts by vm.searchDiagnostics.collectAsState()
     val artistHits by vm.artistResults.collectAsState()
     val albums by vm.albumResults.collectAsState()
     val albumSongs by vm.albumSongs.collectAsState()
@@ -574,21 +578,42 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                 }
             }
 
-            if (results.isNotEmpty() && missing.isNotEmpty()) item {
-                Text(
-                    "Not available as a full song: ${missing.joinToString(", ")}",
-                    color = Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp),
-                )
+            if (providerCounts.isNotEmpty()) item {
+                Text("Catalog results · ${providerCounts.entries.joinToString(" · ") { "${it.key}: ${it.value}" }}",
+                    color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
-            if (results.isNotEmpty()) {
-                item { SectionHeader("Songs", "${results.size} ${if (results.size == 1) "song" else "songs"}", {}, link = false) }
+            if (exactMatches.isNotEmpty()) {
+                item { SectionHeader("Exact Match", "${exactMatches.size}", {}, link = false) }
+                itemsIndexed(exactMatches) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(exactMatches, i) } }
+            }
+            if (discoveryTracks.isNotEmpty()) {
+                item { SectionHeader("Discovery Results", "${discoveryTracks.size}", {}, link = false) }
                 item {
                     Row(Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
                         PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
                     }
                 }
-                itemsIndexed(results) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.playFrom(results, i) } }
+                itemsIndexed(discoveryTracks.filter { it.playbackStatus == "PLAYABLE" }) { i, t ->
+                    TrackRow(vm, t, Modifier.entrance(i)) { vm.playFrom(results, results.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) }
+                }
+                items(discoveryTracks.filter { it.playbackStatus != "PLAYABLE" }) { t ->
+                    Text("${t.title} · ${t.artist} — ${t.playbackStatus}",
+                        color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                }
+            }
+            if (mainstreamTracks.isNotEmpty()) {
+                item { SectionHeader("Mainstream Catalog · Metadata only", "${mainstreamTracks.size}", {}, link = false) }
+                itemsIndexed(mainstreamTracks) { _, t ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(t.image, 52, radius = 8)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                            Text("${t.artist} · ${t.album}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("METADATA_ONLY · No authorized free stream found", color = Muted, fontSize = 10.sp)
+                        }
+                    }
+                }
             }
         }
         item { MadeBy() }

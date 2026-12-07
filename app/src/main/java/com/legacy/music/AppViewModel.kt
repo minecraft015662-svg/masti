@@ -61,6 +61,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val home = MutableStateFlow<List<Track>>(emptyList())
     val homeLoading = MutableStateFlow(true)
     val results = MutableStateFlow<List<Track>>(emptyList())
+    val exactMatchResults = MutableStateFlow<List<Track>>(emptyList())
+    val discoveryResults = MutableStateFlow<List<Track>>(emptyList())
+    val mainstreamCatalogResults = MutableStateFlow<List<Track>>(emptyList())
+    val searchDiagnostics = MutableStateFlow<Map<String, Int>>(emptyMap())
+    private val musicRepository = MusicRepository()
     val searching = MutableStateFlow(false)
     /** Official songs that were found by name but have no full-length stream (shown as a note, never as a result). */
     val missingSongs = MutableStateFlow<List<String>>(emptyList())
@@ -355,6 +360,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearResults() {
         searchJob?.cancel()
         results.value = emptyList()
+        exactMatchResults.value = emptyList()
+        discoveryResults.value = emptyList()
+        mainstreamCatalogResults.value = emptyList()
+        searchDiagnostics.value = emptyMap()
         artistResults.value = emptyList()
         albumResults.value = emptyList()
         albumSongs.value = emptyList()
@@ -397,7 +406,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             searching.value = true
             // Songs, artists and albums are searched at the same time
             val (r, artists, albums) = coroutineScope {
-                val songs = async { runCatching { AudiusApi.searchSmart(query) } }
+                val songs = async { runCatching { musicRepository.search(query) } }
                 val ar = async { runCatching { AudiusApi.searchArtists(query) }.getOrDefault(emptyList()) }
                 val al = async { runCatching { AudiusApi.searchAlbums(query) }.getOrDefault(emptyList()) }
                 Triple(songs.await(), ar.await(), al.await())
@@ -405,14 +414,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // A newer search replaced this one: let it handle the results and the loading bar
             if (!isActive) return@launch
             lastQuery = query
-            r.onSuccess {
-                results.value = it.tracks
-                missingSongs.value = it.missing
+            r.onSuccess { hybrid ->
+                val playable = (hybrid.exactMatches + hybrid.discoveryResults)
+                    .filter { it.status == TrackPlaybackStatus.PLAYABLE }
+                exactMatchResults.value = hybrid.exactMatches.map { it.track }
+                discoveryResults.value = hybrid.discoveryResults.map { it.track }
+                mainstreamCatalogResults.value = hybrid.mainstreamCatalog.map { meta ->
+                    Track(
+                        id = "itunes_${meta.id}", title = meta.title, artist = meta.artist,
+                        image = meta.artwork, album = meta.album, duration = (meta.durationMs / 1000).toInt(),
+                        released = runCatching { java.time.Instant.parse(meta.releaseDate).toEpochMilli() }.getOrDefault(0),
+                        providerId = "itunes-metadata", audioUrl = "", downloadUrl = "",
+                        playbackStatus = TrackPlaybackStatus.METADATA_ONLY.name,
+                        metadataId = meta.id, genre = meta.genre,
+                    )
+                }
+                results.value = playable.map { it.track }
+                missingSongs.value = hybrid.mainstreamCatalog.map { it.title }.distinct()
+                searchDiagnostics.value = hybrid.providerCounts
                 artistResults.value = artists
                 albumResults.value = albums
-                if (it.tracks.isEmpty() && artists.isEmpty() && albums.isEmpty() && it.missing.isEmpty()) toast("No songs found for \"$query\".")
+                if (playable.isEmpty() && artists.isEmpty() && albums.isEmpty() && hybrid.mainstreamCatalog.isEmpty()) toast("No verified catalog results found for \"$query\".")
             }.onFailure {
                 results.value = emptyList()
+                exactMatchResults.value = emptyList()
+                discoveryResults.value = emptyList()
+                mainstreamCatalogResults.value = emptyList()
+                searchDiagnostics.value = emptyMap()
                 missingSongs.value = emptyList()
                 artistResults.value = emptyList()
                 albumResults.value = emptyList()

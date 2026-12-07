@@ -704,7 +704,8 @@ fun TrackRow(
                     Icon(Icons.Default.Check, "Downloaded", tint = PremiumGreen, modifier = Modifier.size(15.dp))
                 }
             }
-            Text(t.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (t.providerId == "audius") "Uploader: ${t.artist}" else t.artist,
+                color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (t.id in busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         if (t.duration > 0) Text("%d:%02d".format(t.duration / 60, t.duration % 60), color = Muted, fontSize = 12.sp)
