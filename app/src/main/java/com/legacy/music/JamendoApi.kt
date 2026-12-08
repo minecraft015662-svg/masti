@@ -32,6 +32,8 @@ object JamendoApi {
                 val o = e as? JsonObject ?: return@mapNotNull null
                 val audio = o.s("audio")
                 if (audio.isBlank() || !audio.startsWith("https://")) return@mapNotNull null
+                // Title must match the query: an artist-name hit (e.g. "Pal Zoltan") is not the song
+                if (SongMatcher.scoreQueryTitle(q, o.s("name")) < 55) return@mapNotNull null
                 Track(
                     id = "jamendo_${o.s("id")}",
                     title = o.s("name"),

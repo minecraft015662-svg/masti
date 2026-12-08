@@ -400,25 +400,6 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
     val dls by vm.downloads.items.collectAsState()
     var q by rememberSaveable { mutableStateOf("") }
     val suggestions = explore.ifEmpty { hits }.ifEmpty { home }
-    var ytHits by remember(q) { mutableStateOf<List<YtVideo>>(emptyList()) }
-    var ytNote by remember(q) { mutableStateOf("") }
-    var ytPlaying by remember { mutableStateOf<Pair<List<YtVideo>, Int>?>(null) }
-    var ytRequest by remember(q) { mutableIntStateOf(0) }
-    // Auto-runs after the user stops typing (debounced) and is cached, to save the daily YouTube quota
-    LaunchedEffect(q, ytRequest) {
-        if (q.trim().length < 3 || !online) return@LaunchedEffect
-        if (ytRequest == 0) kotlinx.coroutines.delay(900)
-        ytNote = "Searching YouTube..."
-        try {
-            ytHits = YouTubeApi.search(q)
-            ytNote = if (ytHits.isEmpty()) "Nothing found on YouTube" else ""
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            ytNote = e.message ?: "YouTube search failed"
-        }
-    }
-    ytPlaying?.let { (list, i) -> YouTubePlayerDialog(list, i) { ytPlaying = null } }
     val focus = remember { FocusRequester() }
 
     val pendingArtist by vm.pendingQuery.collectAsState()
@@ -468,7 +449,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                     unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f),
                 ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { vm.search(q, save = true); ytRequest++ }),
+                keyboardActions = KeyboardActions(onSearch = { vm.search(q, save = true) }),
                 modifier = Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 12.dp).focusRequester(focus),
             )
         }
@@ -531,25 +512,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             }
         } else {
             // ----- Results: Artist, Album, Album songs, then every matching song (most played first) -----
-            item {
-                Column(Modifier.padding(16.dp, 8.dp)) {
-                    if (ytNote.isNotBlank()) Text(ytNote, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                }
-            }
-            if (ytHits.isNotEmpty()) item { SectionHeader("YouTube", "${ytHits.size}", {}, link = false) }
-            itemsIndexed(ytHits) { i, v ->
-                Row(Modifier.fillMaxWidth().clickable { vm.pausePlayback(); ytPlaying = ytHits to i }.padding(16.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(v.image, 52, radius = 8)
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(v.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                        Text(v.channel, color = Muted, fontSize = 12.sp, maxLines = 1)
-                    }
-                }
-            }
             val hasAny = results.isNotEmpty() || exactMatches.isNotEmpty() || discoveryTracks.isNotEmpty() ||
                 artistHits.isNotEmpty() || albums.isNotEmpty()
             if (searching && !hasAny) items(5) { SkeletonRow() }
-            if (!searching && !hasAny && ytHits.isEmpty()) item {
+            if (!searching && !hasAny) item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.SearchOff, null, tint = Muted, modifier = Modifier.size(48.dp))
                     Text(if (providerErrors.isNotEmpty()) "Search incomplete" else "No songs found",
