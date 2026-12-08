@@ -862,6 +862,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun pausePlayback() { controller?.pause() }
     fun togglePlay() { controller?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun next() { controller?.seekToNext() }
     /** Really goes to the next / previous SONG (the Previous button restarts the song after 3 seconds). */
