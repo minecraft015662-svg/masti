@@ -5,29 +5,43 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 @Serializable
 private data class AudiusResponse(val data: List<AudiusTrack> = emptyList())
 
 @Serializable
+private data class AudiusTrackDetailResponse(val data: AudiusTrack? = null)
+
+@Serializable
 private data class AudiusHosts(val data: List<String> = emptyList())
 
 @Serializable
-private data class AudiusUser(val name: String = "", val location: String? = null)
+private data class AudiusUser(val name: String? = null, val location: String? = null)
 
 @Serializable
 private data class AudiusUsersResponse(val data: List<AudiusArtist> = emptyList())
@@ -49,7 +63,7 @@ private data class AudiusPlaylist(
     val id: String = "",
     @SerialName("playlist_name") val name: String = "",
     val artwork: AudiusArtwork? = null,
-    val user: AudiusUser = AudiusUser(),
+    val user: AudiusUser? = null,
     @SerialName("is_album") val isAlbum: Boolean = false,
     @SerialName("track_count") val trackCount: Int = 0,
     @SerialName("total_play_count") val plays: Long = 0,
@@ -66,22 +80,31 @@ private data class AudiusArtwork(
 private data class AudiusTrack(
     val id: String,
     val title: String = "",
-    val user: AudiusUser = AudiusUser(),
+    val user: AudiusUser? = null,
     val artwork: AudiusArtwork? = null,
     // Audius API versions have represented this flag as either a JSON boolean or a string.
     @SerialName("is_streamable") val isStreamable: JsonElement? = null,
     @SerialName("is_stream_gated") val isStreamGated: Boolean = false,
     @SerialName("is_unlisted") val isUnlisted: Boolean = false,
-    @SerialName("allowed_api_keys") val allowedApiKeys: List<String> = emptyList(),
-    @SerialName("access_authorities") val accessAuthorities: List<String> = emptyList(),
+    @SerialName("is_available") val isAvailable: Boolean = true,
+    @SerialName("is_delete") val isDelete: Boolean = false,
+    @SerialName("allowed_api_keys") val allowedApiKeys: List<String>? = null,
+    @SerialName("access_authorities") val accessAuthorities: List<String>? = null,
     @SerialName("stream_conditions") val streamConditions: JsonElement? = null,
     @SerialName("is_downloadable") val isDownloadable: Boolean = false,
+    @SerialName("is_download_gated") val isDownloadGated: Boolean = false,
+    @SerialName("download_conditions") val downloadConditions: JsonElement? = null,
     @SerialName("remix_of") val remixOf: JsonElement? = null,
+    @SerialName("artists") val artists: List<JsonElement>? = null,
+    @SerialName("tags") val tagsValue: JsonElement? = null,
+    @SerialName("isrc") val isrc: String? = null,
+    @SerialName("cover_original_song_title") val coverOriginalSongTitle: String? = null,
+    @SerialName("cover_original_artist") val coverOriginalArtist: String? = null,
+    @SerialName("stem_of") val stemOf: JsonElement? = null,
     val license: String? = null,
     val permalink: String = "",
     @SerialName("play_count") val playCount: Long = 0,
     val genre: String? = null,
-    val tags: String? = null,
     val duration: Int = 0,
     @SerialName("release_date") val releaseDate: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
@@ -97,6 +120,58 @@ object AudiusApi {
     private fun JsonElement?.isExplicitTrue(): Boolean {
         val primitive = this as? JsonPrimitive ?: return false
         return primitive.booleanOrNull ?: primitive.content.equals("true", ignoreCase = true)
+    }
+
+    private fun AudiusTrack.isEligibleForApiStreaming(): Boolean =
+        isStreamable.isExplicitTrue() && isAvailable && !isDelete && !isStreamGated && !isUnlisted &&
+            allowedApiKeys.isNullOrEmpty() && accessAuthorities.isNullOrEmpty() &&
+            (streamConditions == null || streamConditions is JsonNull ||
+                (streamConditions is JsonObject && streamConditions.isEmpty()))
+
+    private fun AudiusTrack.tagsText(): String = when (val value = tagsValue) {
+        is JsonPrimitive -> value.contentOrNull.orEmpty()
+        is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.joinToString(", ")
+        else -> ""
+    }
+
+    private fun AudiusTrack.creditedArtistNames(): List<String> = artists.orEmpty().mapNotNull { element ->
+        val artist = element as? JsonObject ?: return@mapNotNull null
+        val name = (artist["name"] as? JsonPrimitive)?.contentOrNull
+            ?: (artist["full_name"] as? JsonPrimitive)?.contentOrNull
+        name?.trim()?.takeIf { it.isNotEmpty() }
+    }.distinct()
+
+    private fun AudiusTrack.toAppTrack(node: String): Track {
+        val stream = streamUrl(node, id)
+        return Track(
+            id = id,
+            title = title,
+            artist = user?.name.orEmpty(),
+            image = artwork?.medium ?: artwork?.small ?: artwork?.large ?: "",
+            audioUrl = stream,
+            downloadUrl = stream,
+            downloadAllowed = isDownloadable && !isDownloadGated &&
+                (downloadConditions == null || downloadConditions is JsonNull ||
+                    (downloadConditions is JsonObject && downloadConditions.isEmpty())),
+            plays = playCount,
+            indian = looksIndian(this),
+            duration = duration,
+            released = parseTime(releaseDate ?: createdAt),
+            genre = genre.orEmpty(),
+            tags = tagsText(),
+            providerId = "audius",
+            attribution = "Audius creator: ${user?.name?.takeIf { it.isNotBlank() } ?: "unknown uploader"}",
+            attributionUrl = permalink,
+            providerTermsUrl = "https://audius.co/terms-of-service",
+            licenseNotice = "Audius API streaming is enabled for this track; this is not a blanket redistribution licence.",
+            versionLabel = detectVersion(this),
+            playbackStatus = "UNVERIFIED",
+            providerLicense = license.orEmpty(),
+            providerArtistNames = creditedArtistNames(),
+            isrc = isrc.orEmpty(),
+            coverOriginalSongTitle = coverOriginalSongTitle.orEmpty(),
+            coverOriginalArtist = coverOriginalArtist.orEmpty(),
+        )
     }
 
     val http: OkHttpClient = OkHttpClient.Builder()
@@ -115,40 +190,121 @@ object AudiusApi {
 
     // This cache stores only a list of discovered nodes. No request changes a global active host.
     @Volatile private var discoveredCache: Pair<Long, List<String>> = 0L to emptyList()
+    private val hostDiscoveryMutex = Mutex()
 
     private fun streamUrl(hostForThisTrack: String, id: String): String =
         "$hostForThisTrack/v1/tracks/$id/stream?app_name=$APP"
 
+    /** Cancels the underlying OkHttp request when the search or player coroutine is cancelled. */
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, error: java.io.IOException) {
+                if (continuation.isActive) continuation.resumeWithException(error)
+            }
+            override fun onResponse(call: Call, response: Response) {
+                if (continuation.isActive) {
+                    try { continuation.resume(response) }
+                    catch (_: IllegalStateException) { response.close() }
+                } else response.close()
+            }
+        })
+    }
+
+    /** A successful HTTP status may still be a JSON error page; only accept plausible audio bodies. */
+    private fun isPlayableAudioResponse(response: Response): Boolean {
+        if (!response.isSuccessful || response.code !in 200..206) return false
+        val length = response.body?.contentLength() ?: -1L
+        if (length == 0L) return false
+        val type = response.header("Content-Type").orEmpty()
+            .substringBefore(';').trim().lowercase()
+        if (type.startsWith("audio/")) return true
+        if (type == "application/octet-stream" || type == "binary/octet-stream") return true
+        return response.code == 206 && response.header("Content-Range")
+            ?.startsWith("bytes ", ignoreCase = true) == true && length > 0L
+    }
+
     /** Resolve a new, verified stream URL for a failed queue item using independent Audius nodes. */
     suspend fun resolveAlternativeStream(track: Track, failedUrl: String): String? = withContext(Dispatchers.IO) {
-        if (!track.id.matches(Regex("[A-Za-z0-9_-]+"))) return@withContext null
-        val client = http.newBuilder().callTimeout(12, TimeUnit.SECONDS).build()
-        for (node in candidateHosts()) {
+        if (track.providerId != "audius" || !track.id.matches(Regex("[A-Za-z0-9_-]+"))) return@withContext null
+        // A retry is still a new playback attempt: re-check current creator permissions first.
+        val refreshed = refreshTrackMetadata(track.id) ?: return@withContext null
+        if (!TrackRightsVerifier.canAttemptAudius(refreshed)) return@withContext null
+        val client = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
+        for (node in candidateHosts().take(3)) {
             val candidate = streamUrl(node, track.id)
             if (candidate == failedUrl) continue
             try {
                 val request = Request.Builder().url(candidate).header("Range", "bytes=0-0").get().build()
-                client.newCall(request).execute().use { response ->
-                    // Audius may answer 200 or 206; auth/gate and missing-track errors are never treated as playable.
-                    if (response.isSuccessful && (response.code == 200 || response.code == 206)) return@withContext candidate
+                client.newCall(request).awaitResponse().use { response ->
+                    if (isPlayableAudioResponse(response)) return@withContext response.request.url.toString()
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) { /* try the next official node */ }
         }
         null
     }
 
-    /** Probe a public stream with a one-byte range request before starting playback. */
+    /** Audius GET /tracks/{track_id} returns a single object under data (not a data array). */
+    private suspend fun refreshTrackMetadata(trackId: String): Track? = withContext(Dispatchers.IO) {
+        var lastError: Exception? = null
+        for (node in candidateHosts()) {
+            val url = "$node/v1/tracks/$trackId".toHttpUrl().newBuilder()
+                .addQueryParameter("app_name", APP).build()
+            try {
+                val item = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
+                    .newCall(Request.Builder().url(url).get().build()).awaitResponse().use { response ->
+                        if (response.code == 404) null else {
+                            if (!response.isSuccessful) throw java.io.IOException("Audius track detail HTTP ${response.code}")
+                            val payload = response.body?.string().orEmpty()
+                            if (payload.isBlank()) throw java.io.IOException("Audius track detail body was empty")
+                            val root = runCatching { json.parseToJsonElement(payload) as? JsonObject }.getOrNull()
+                                ?: throw java.io.IOException("Audius track detail was not a JSON object")
+                            if (root["data"] !is JsonObject) throw java.io.IOException("Audius track detail did not contain a data object")
+                            val detail = json.decodeFromString<AudiusTrackDetailResponse>(payload)
+                            detail.data ?: throw java.io.IOException("Audius track detail had no data object")
+                        }
+                    }
+                if (item != null) {
+                    // A detail response that identifies a different ID or reports restrictions must
+                    // fail closed instead of trying another host with stale cached permissions.
+                    if (item.id != trackId || !item.isEligibleForApiStreaming()) return@withContext null
+                    return@withContext item.toAppTrack(node)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        if (lastError != null) android.util.Log.w("NovaPlayback", "provider=audius track_id=$trackId detail_refresh_error=${lastError.javaClass.simpleName}")
+        null
+    }
+
+    /**
+     * Re-fetch the track's current provider metadata before every fresh playback attempt. Saved
+     * playlist rows predate some rights fields, so a saved URL or legacy model default must never
+     * be treated as proof that API streaming is still permitted. The detail response is parsed
+     * through the same fail-closed eligibility filter as search results.
+     */
     suspend fun resolvePlayableStream(track: Track): String? = withContext(Dispatchers.IO) {
         if (track.providerId != "audius" || !track.id.matches(Regex("[A-Za-z0-9_-]+"))) return@withContext null
-        val preferred = track.audioUrl.takeIf { it.startsWith("https://") }
-        val candidates = (listOfNotNull(preferred) + candidateHosts().map { streamUrl(it, track.id) }).distinct()
-        val probeClient = http.newBuilder().callTimeout(12, TimeUnit.SECONDS).build()
+        val refreshed = refreshTrackMetadata(track.id) ?: return@withContext null
+        if (!TrackRightsVerifier.canAttemptAudius(refreshed)) return@withContext null
+
+        // Use the node that served the fresh metadata first, then other official Audius nodes.
+        val preferred = refreshed.audioUrl.takeIf { it.startsWith("https://") }
+        val candidates = (listOfNotNull(preferred) + candidateHosts().take(3).map { streamUrl(it, track.id) }).distinct()
+        val probeClient = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
         for (url in candidates) {
             try {
                 val req = Request.Builder().url(url).header("Range", "bytes=0-0").get().build()
-                probeClient.newCall(req).execute().use { response ->
-                    if (response.isSuccessful && (response.code == 200 || response.code == 206)) return@withContext url
+                probeClient.newCall(req).awaitResponse().use { response ->
+                    if (isPlayableAudioResponse(response)) return@withContext response.request.url.toString()
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) { /* try next official Audius node */ }
         }
         null
@@ -249,8 +405,6 @@ object AudiusApi {
         return Regex("(.)\\1+").replace(x, "$1") // ll -> l, mm -> m
     }
 
-    private fun phonWords(s: String): String = s.split(" ").filter { it.isNotEmpty() }.joinToString(" ") { phon(it) }
-
     private fun edit(a: String, b: String): Int {
         if (a == b) return 0
         var prev = IntArray(b.length + 1) { it }
@@ -281,9 +435,9 @@ object AudiusApi {
     }
 
     private fun matchedTokens(t: Track, tokens: List<String>): Int {
-        val hay = "${norm(t.title)} ${norm(t.artist)}"
-        val words = hay.split(" ")
-        return tokens.count { fuzzyHas(hay, words, it) }
+        val title = norm(t.title)
+        val words = title.split(" ")
+        return tokens.count { fuzzyHas(title, words, it) }
     }
 
     /**
@@ -313,7 +467,7 @@ object AudiusApi {
         return true
     }
 
-    /** Hindi / Punjabi names are spelled in many ways (hasen = haseen), so also try the common spellings. */
+    /** Hindi / Punjabi title spellings vary, so also try a small set of common transliteration variants. */
     private fun spellings(tokens: List<String>): List<String> {
         val q = tokens.joinToString(" ")
         val out = linkedSetOf<String>()
@@ -327,44 +481,52 @@ object AudiusApi {
 
     // ---------- Ranking ----------
 
-    /** "pal pal afusic" / "afusic pal pal": the title is the exact title and the rest of the words are in the artist. */
-    private fun titleArtistPair(title: String, artist: String, tokens: List<String>): Boolean {
-        val aw = artist.split(" ")
-        fun inArtist(l: List<String>) = l.isNotEmpty() && l.all { w -> aw.any { it == w || it.startsWith(w) || phon(it) == phon(w) } }
-        for (k in 1 until tokens.size) {
-            if (title == tokens.take(k).joinToString(" ") && inArtist(tokens.drop(k))) return true
-            if (title == tokens.takeLast(k).joinToString(" ") && inArtist(tokens.dropLast(k))) return true
-        }
-        return false
-    }
-
     /**
-     * Higher = better. Order: exact title + artist, exact title, matching artist, similar songs.
-     * Indian songs get a head start, so an Indian exact match always beats an international exact match;
-     * popularity only orders songs that match equally well (its weight is capped).
+     * Higher = better. Query tokens must match the track title, never the Audius uploader account.
+     * Real provider play_count is a small tie-breaker only; it cannot override title relevance.
      */
     private fun score(t: Track, q: String, tokens: List<String>): Double {
         val title = norm(t.title)
-        val artist = norm(t.artist)
-        val hay = "$title $artist"
-        var s = 0.0
-        when {
-            title == q -> s += 200.0
-            title.startsWith("$q ") -> s += 140.0
-            " $title ".contains(" $q ") -> s += 110.0
-            title.contains(q) -> s += 80.0
-            " $hay ".contains(" $q ") -> s += 60.0
-            phon(title) == phon(q) -> s += 190.0 // same sound, other spelling
+        var score = when {
+            title == q -> 1_000.0
+            title.startsWith("$q ") -> 850.0
+            " $title ".contains(" $q ") -> 760.0
+            title.contains(q) -> 650.0
+            phon(title) == phon(q) -> 620.0
+            else -> 0.0
         }
-        if (artist == q) s += 50.0
-        if (titleArtistPair(title, artist, tokens)) s += 260.0
-        val words = hay.split(" ")
-        val matched = tokens.count { fuzzyHas(hay, words, it) }
-        s += 25.0 * matched / tokens.size
-        if (matched == tokens.size) s += 15.0
-        if (t.indian) s += 60.0
-        s += 20.0 * freshness(t) // new songs win only between songs that match equally well
-        return s + minOf(kotlin.math.ln(1.0 + t.plays) * 3.0, 40.0)
+        val matched = matchedTokens(t, tokens)
+        if (tokens.isNotEmpty()) score += 220.0 * matched / tokens.size
+        if (matched == tokens.size && tokens.isNotEmpty()) score += 60.0
+
+        // Treat versions conservatively. A known remix/cover/instrumental must not outrank an
+        // unverified non-remix candidate with the same title; unknown is never labelled Original.
+        score -= when (t.versionLabel.lowercase()) {
+            "remix" -> 700.0
+            "cover" -> 600.0
+            "instrumental", "karaoke" -> 650.0
+            else -> 0.0
+        }
+        // play_count is returned by Audius. Use it only after title/version relevance.
+        score += kotlin.math.min(kotlin.math.ln(1.0 + t.plays.coerceAtLeast(0)), 12.0) * 1.5
+        return score
+    }
+
+    private fun detectVersion(item: AudiusTrack): String {
+        val description = norm("${item.title} ${item.tagsText()} ${item.genre.orEmpty()}")
+        val stemCategory = (item.stemOf as? JsonObject)?.get("category")
+            ?.let { (it as? JsonPrimitive)?.contentOrNull.orEmpty() }.orEmpty().uppercase(Locale.ROOT)
+        return when {
+            item.coverOriginalSongTitle.orEmpty().isNotBlank() || item.coverOriginalArtist.orEmpty().isNotBlank() -> "Cover"
+            item.remixOf != null && item.remixOf !is JsonNull -> "Remix"
+            stemCategory == "INSTRUMENTAL" -> "Instrumental"
+            stemCategory == "VOCAL" -> "Stem"
+            Regex("\\b(remix|rework)\\b").containsMatchIn(description) -> "Remix"
+            Regex("\\b(cover|covered)\\b").containsMatchIn(description) -> "Cover"
+            Regex("\\b(instrumental|karaoke)\\b").containsMatchIn(description) ->
+                if (description.contains("karaoke")) "Karaoke" else "Instrumental"
+            else -> "Unverified"
+        }
     }
 
     private fun parseTime(s: String?): Long {
@@ -381,19 +543,15 @@ object AudiusApi {
         return (1.0 - days / 730.0).coerceIn(0.0, 1.0)
     }
 
-    /** Same song uploaded twice (or from two nodes): keep the best copy. */
-    private fun mergeDuplicates(list: List<Track>): List<Track> =
-        list.groupBy { phon(norm(it.title.substringBefore("(").substringBefore("["))) + "|" + phonWords(norm(it.artist)) }
-            .values.map { g -> g.maxByOrNull { it.plays } ?: g.first() }
-
     /** Search result with the official songs that could not be found as a full stream. */
     data class SearchOutcome(val tracks: List<Track>, val missing: List<String>)
 
     suspend fun search(raw: String): List<Track> = searchSmart(raw).tracks
 
     /**
-     * Search the Audius public catalog with title/artist matching, Indic transliteration, typo tolerance,
-     * duplicate merging and relevance ranking. Only explicitly API-streamable, ungated tracks are returned.
+     * Search the Audius public catalog by title text only, using Indic transliteration, typo tolerance,
+     * deduplication and relevance ranking. The account name is the uploader, not a singer identity.
+     * Only explicitly API-streamable, ungated tracks are returned.
      */
     suspend fun searchSmart(raw: String): SearchOutcome = coroutineScope {
         val q = norm(raw)
@@ -404,12 +562,28 @@ object AudiusApi {
 
         // Search the Audius public catalog directly. External catalog links are not playback sources.
 
-        suspend fun run(query: String, sort: String) = runCatching {
-            // Audius uses offset/limit pagination. Fetch three pages per query rather than
-            // treating the first 50 records as the entire catalog response.
-            (0..2).map { page ->
-                fetch("tracks/search", mapOf("query" to query, "sort_method" to sort, "limit" to "50", "offset" to (page * 50).toString()))
-            }.flatten()
+        suspend fun run(query: String, sort: String): Result<List<Track>> {
+            // Audius uses offset/limit pagination. Fetch pages independently so a timeout on a
+            // later page cannot discard valid results already received from the first page.
+            val pages = try {
+                (0..1).map { page -> async {
+                    runCatching {
+                        fetch("tracks/search", mapOf("query" to query, "sort_method" to sort,
+                            "limit" to "50", "offset" to (page * 50).toString()))
+                    }.onFailure { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        android.util.Log.w("NovaSearch", "provider=audius query=$query sort=$sort page=$page error=${error.javaClass.simpleName}")
+                    }
+                } }.awaitAll()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            }
+            val succeeded = pages.filter { it.isSuccess }
+            if (succeeded.isEmpty()) return Result.failure(
+                pages.firstNotNullOfOrNull { it.exceptionOrNull() } ?: java.io.IOException("Audius pagination failed"))
+            val tracks = succeeded.flatMap { it.getOrDefault(emptyList()) }.distinctBy { it.id }
+            android.util.Log.i("NovaSearch", "provider=audius query=$query sort=$sort pages_ok=${succeeded.size}/2 results=${tracks.size}")
+            return Result.success(tracks)
         }
 
         val first = listOf(async { run(text, "relevant") }, async { run(text, "popular") }).awaitAll()
@@ -427,17 +601,17 @@ object AudiusApi {
         }
         extra.remove(text)
         if (extra.isNotEmpty()) {
-            pool = pool + extra.take(7).map { p -> async { run(p, "relevant") } }.awaitAll().flatMap { it.getOrDefault(emptyList()) }
+            pool = pool + extra.take(2).map { p -> async { run(p, "relevant") } }.awaitAll().flatMap { it.getOrDefault(emptyList()) }
         }
 
         val unique = pool.distinctBy { it.id }
 
-        // 1) Songs whose title/artist contain the typed words in the same order ("pal pal" -> "Pal Pal Dil Ke Paas")
-        val phraseHits = unique.filter { " ${norm(it.title)} ${norm(it.artist)} ".contains(" $q ") }
-        // 2) Otherwise songs that contain every typed word (whole words, other spellings and small typos allowed,
-        //    the last word may still be half typed)
-        var result = phraseHits.ifEmpty { unique.filter { matchesAll("${norm(it.title)} ${norm(it.artist)}", tokens) } }
-        val scored = mergeDuplicates(result).map { it to score(it, q, tokens) }.sortedByDescending { it.second }
+        // 1) Song titles containing the typed phrase in the same order ("pal pal" -> "Pal Pal Dil Ke Paas")
+        val phraseHits = unique.filter { " ${norm(it.title)} ".contains(" $q ") }
+        // Match query terms against track titles only. user.name is the uploader, not the singer.
+        val result = phraseHits.ifEmpty { unique.filter { matchesAll(norm(it.title), tokens) } }
+        val scored = result.distinctBy { it.id }.map { it to score(it, q, tokens) }
+            .sortedWith(compareByDescending<Pair<Track, Double>> { it.second }.thenByDescending { it.first.plays })
 
         // International songs only when they are really relevant: if an Indian song matches every word,
         // foreign songs stay only when their title matches the typed words as a whole.
@@ -457,14 +631,16 @@ object AudiusApi {
      * Songs similar to [base], best first and always in the same order:
      * 1) more songs of the same artist (most played first), 2) Audius' own "related tracks",
      * 3) songs with the same genre / tags, 4) only if still too few: the Indian mix when the song is Indian.
-     * Songs of another language than the playing one are skipped.
+     * Songs from the same uploader/creator account are considered first (not represented as singers).
+     * Songs of another language than the playing one are skipped where available metadata supports it.
      */
     suspend fun similarTo(base: Track, limit: Int = 20): List<Track> = coroutineScope {
-        val baseArtist = norm(base.artist)
+        // Track.artist is the uploader account from Audius, not a verified recording performer.
+        val baseCreator = norm(base.artist)
         val related = async { runCatching { fetch("full/tracks/${base.id}/related", mapOf("limit" to "25")) }.getOrDefault(emptyList()) }
         val sameArtist = async {
             runCatching { search(base.artist.trim()) }.getOrDefault(emptyList())
-                .filter { norm(it.artist) == baseArtist }.sortedByDescending { it.plays }
+                .filter { norm(it.artist) == baseCreator }.sortedByDescending { it.plays }
         }
         val byTag = async {
             val terms = (tagList(base).take(2) + listOf(base.genre).filter { it.isNotBlank() && !it.equals("all music", true) }).distinct().take(3)
@@ -504,12 +680,12 @@ object AudiusApi {
         val body = rawGet("playlists/search", mapOf("query" to raw.trim(), "limit" to "30"))
         return json.decodeFromString<AudiusPlaylistsResponse>(body).data
             .filter { it.trackCount > 0 && it.id.isNotBlank() && it.name.isNotBlank() }
-            .filter { matchesAll("${norm(it.name)} ${norm(it.user.name)}", tokens) }
+            .filter { matchesAll("${norm(it.name)} ${norm(it.user?.name.orEmpty())}", tokens) }
             .sortedWith(compareByDescending<AudiusPlaylist> { norm(it.name) == norm(raw) }
                 .thenByDescending { it.isAlbum }
                 .thenByDescending { it.plays })
             .take(10)
-            .map { AlbumHit(it.id, it.name, it.user.name, art(it.artwork), it.trackCount, it.isAlbum) }
+            .map { AlbumHit(it.id, it.name, it.user?.name.orEmpty(), art(it.artwork), it.trackCount, it.isAlbum) }
     }
 
     /** The songs inside an album. */
@@ -524,11 +700,18 @@ object AudiusApi {
                     .addQueryParameter("app_name", APP)
                     .apply { extra.forEach { (k, v) -> addQueryParameter(k, v) } }
                     .build()
-                val text = http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                    if (!r.isSuccessful) error("Audius HTTP ${r.code}")
-                    r.body!!.string()
+                val text = http.newCall(Request.Builder().url(url).build()).awaitResponse().use { r ->
+                    if (!r.isSuccessful) throw java.io.IOException("Audius HTTP ${r.code}")
+                    r.body?.string().orEmpty().also { payload ->
+                        if (payload.isBlank()) throw java.io.IOException("Audius returned an empty body")
+                        val root = runCatching { json.parseToJsonElement(payload) as? JsonObject }.getOrNull()
+                            ?: throw java.io.IOException("Audius response was not a JSON object")
+                        if (root["data"] !is JsonArray) throw java.io.IOException("Audius HTTP ${r.code} response did not contain a data array")
+                    }
                 }
                 return@withContext text
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 lastError = e
             }
@@ -549,12 +732,6 @@ object AudiusApi {
         "kudi", "gabru", "sohna", "sohni", "bewafa", "judaai", "judai", "channa", "mahiya", "saiyaara", "kesariya",
     )
 
-    private val indianPlaces = listOf(
-        "india", "delhi", "mumbai", "bombay", "kolkata", "chennai", "bangalore", "bengaluru", "hyderabad", "pune", "jaipur",
-        "lucknow", "chandigarh", "punjab", "haryana", "gujarat", "kerala", "jammu", "kashmir", "uttar pradesh", "maharashtra",
-        "bihar", "rajasthan", "ludhiana", "amritsar", "noida", "gurgaon", "gurugram", "bareilly",
-    )
-
     private val indianArtists = listOf(
         "arijit", "diljit", "moose wala", "moosewala", "ap dhillon", "karan aujla", "badshah", "honey singh", "yo yo honey",
         "raftaar", "emiway", "jubin nautiyal", "neha kakkar", "shreya ghoshal", "sonu nigam", "rahman", "pritam", "b praak",
@@ -567,14 +744,12 @@ object AudiusApi {
 
     /** True when the song looks Indian: Indian script, Indian language words / tags, an Indian place or a known Indian artist. */
     private fun looksIndian(t: AudiusTrack): Boolean {
-        val raw = "${t.title} ${t.user.name} ${t.tags.orEmpty()} ${t.genre.orEmpty()}"
+        val raw = "${t.title} ${t.tagsText()} ${t.genre.orEmpty()}"
         if (indianScripts.containsMatchIn(raw)) return true
         val hay = " ${norm(raw)} "
         if (indianArtists.any { hay.contains(" $it ") }) return true
         if (hay.split(" ").any { it in indianWords }) return true
-        // Whole words only, so "Indiana" is not mistaken for "India"
-        val place = " ${norm(t.user.location.orEmpty())} "
-        return place.isNotBlank() && indianPlaces.any { place.contains(" $it ") }
+        return false
     }
 
     private val languageTerms = listOf("hindi", "punjabi", "bollywood", "desi hip hop", "bhojpuri", "haryanvi", "hindi lofi", "tamil", "telugu")
@@ -655,6 +830,8 @@ object AudiusApi {
                     val result = request(node, path, extra)
                     if (result.isNotEmpty()) return@withContext result
                     emptyResponse = result
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     lastError = e
                 }
@@ -663,29 +840,36 @@ object AudiusApi {
             throw lastError ?: IllegalStateException("Audius is unreachable")
         }
 
-    private fun candidateHosts(): List<String> {
+    private suspend fun candidateHosts(): List<String> = hostDiscoveryMutex.withLock {
         val now = System.currentTimeMillis()
         val (at, cached) = discoveredCache
         val nodes = if (cached.isNotEmpty() && now - at < HOST_CACHE_MS) cached else {
-            val fresh = runCatching { discoverHostsNetwork() }.getOrDefault(emptyList())
+            val fresh = try {
+                discoverHostsNetwork()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
             if (fresh.isNotEmpty()) discoveredCache = now to fresh
             fresh
         }
-        return (listOf(DEFAULT_HOST) + nodes).map { it.trimEnd('/') }
+        (listOf(DEFAULT_HOST) + nodes).map { it.trimEnd('/') }
             .filter { it.startsWith("https://") && !it.contains("?") }
-            .distinct()
+            .distinct().take(4)
     }
 
-    private fun discoverHostsNetwork(): List<String> {
+    private suspend fun discoverHostsNetwork(): List<String> {
         val request = Request.Builder().url(DEFAULT_HOST).get().build()
-        http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return emptyList()
-            return json.decodeFromString<AudiusHosts>(response.body?.string().orEmpty()).data
-                .filter { it.startsWith("https://") }.distinct().take(12)
-        }
+        http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+            .newCall(request).awaitResponse().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                return json.decodeFromString<AudiusHosts>(response.body?.string().orEmpty()).data
+                    .filter { it.startsWith("https://") }.distinct().take(12)
+            }
     }
 
-    private fun request(node: String, path: String, extra: Map<String, String>): List<Track> {
+    private suspend fun request(node: String, path: String, extra: Map<String, String>): List<Track> {
         val url = "$node/v1/$path".toHttpUrl().newBuilder()
             .addQueryParameter("app_name", APP)
             .apply {
@@ -693,55 +877,32 @@ object AudiusApi {
                 extra.forEach { (k, v) -> addQueryParameter(k, v) }
             }
             .build()
-        http.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+        http.newBuilder().callTimeout(12, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
+            .newCall(Request.Builder().url(url).get().build()).awaitResponse().use { response ->
             if (!response.isSuccessful) throw java.io.IOException("Audius HTTP ${response.code} from $node")
-            val tracks = json.decodeFromString<AudiusResponse>(response.body?.string().orEmpty()).data
-            val eligible = tracks.filter {
-                it.isStreamable.isExplicitTrue() && !it.isStreamGated && !it.isUnlisted &&
-                    it.allowedApiKeys.isEmpty() && it.accessAuthorities.isEmpty() &&
-                    (it.streamConditions == null || it.streamConditions is JsonNull ||
-                        (it.streamConditions is JsonObject && it.streamConditions.isEmpty()))
-            }
+            val payload = response.body?.string().orEmpty()
+            if (payload.isBlank()) throw java.io.IOException("Audius returned an empty HTTP ${response.code} body")
+            val root = runCatching { json.parseToJsonElement(payload) as? JsonObject }.getOrNull()
+                ?: throw java.io.IOException("Audius response was not a JSON object")
+            if (root["data"] !is JsonArray) throw java.io.IOException("Audius HTTP ${response.code} response did not contain a data array")
+            val tracks = json.decodeFromString<AudiusResponse>(payload).data
+            val eligible = tracks.filter { it.isEligibleForApiStreaming() }
             android.util.Log.i("NovaSearch", "provider=audius endpoint=$path node=$node returned=${tracks.size} eligible=${eligible.size} rejected=${tracks.size - eligible.size}")
             tracks.filterNot { it in eligible }.take(80).forEach { item ->
                 val reason = when {
+                    !item.isAvailable -> "unavailable"
+                    item.isDelete -> "deleted"
                     !item.isStreamable.isExplicitTrue() -> "not_explicitly_streamable"
                     item.isStreamGated -> "stream_gated"
                     item.isUnlisted -> "unlisted"
-                    item.allowedApiKeys.isNotEmpty() -> "api_key_restricted"
-                    item.accessAuthorities.isNotEmpty() -> "access_authority_restricted"
+                    !item.allowedApiKeys.isNullOrEmpty() -> "api_key_restricted"
+                    !item.accessAuthorities.isNullOrEmpty() -> "access_authority_restricted"
                     item.streamConditions != null && item.streamConditions !is JsonNull && !(item.streamConditions is JsonObject && item.streamConditions.isEmpty()) -> "stream_conditions_present"
                     else -> "provider_restriction"
                 }
                 android.util.Log.d("NovaSearch", "provider=audius title=${item.title} status=RESTRICTED reason=$reason")
             }
-            return eligible
-                .map { item ->
-                    val stream = streamUrl(node, item.id)
-                    Track(
-                        id = item.id,
-                        title = item.title,
-                        artist = item.user.name,
-                        image = item.artwork?.medium ?: item.artwork?.small ?: item.artwork?.large ?: "",
-                        audioUrl = stream,
-                        downloadUrl = stream,
-                        downloadAllowed = item.isDownloadable,
-                        plays = item.playCount,
-                        indian = looksIndian(item),
-                        duration = item.duration,
-                        released = parseTime(item.releaseDate ?: item.createdAt),
-                        genre = item.genre.orEmpty(),
-                        tags = item.tags.orEmpty(),
-                        providerId = "audius",
-                        attribution = "Audius creator: ${item.user.name}",
-                        attributionUrl = item.permalink,
-                        providerTermsUrl = "https://audius.co/terms-of-service",
-                        licenseNotice = "Audius API streaming is enabled for this track; this is not a blanket redistribution licence.",
-                        versionLabel = if (item.remixOf != null && item.remixOf !is JsonNull) "Remix" else "Unverified",
-                        playbackStatus = "UNVERIFIED",
-                        providerLicense = item.license.orEmpty(),
-                    )
-                }
+            return eligible.map { it.toAppTrack(node) }
         }
     }
 

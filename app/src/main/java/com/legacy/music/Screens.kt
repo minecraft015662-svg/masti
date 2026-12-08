@@ -78,7 +78,7 @@ private fun TrackTile(t: Track, onClick: () -> Unit) {
     Column(Modifier.width(104.dp).bounceClick(onClick)) {
         Cover(t.localImage ?: t.image, 104)
         Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-        Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
+        Text(t.displayArtist(), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
     }
 }
 
@@ -416,7 +416,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
         // Cancel/clear the prior query immediately; the ViewModel also cancels the underlying
         // iTunes OkHttp call so late metadata cannot overwrite the newer input.
         vm.clearResults()
-        if (q.isNotBlank() && online) { delay(600); vm.search(q, save = false) }
+        if (q.isNotBlank() && online) { delay(250); vm.search(q, save = false) }
     }
 
     // The album under "Album songs": the first (most played) album, or the one the person tapped
@@ -603,22 +603,6 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                 item { SectionHeader("Exact Match", "${exactMatches.size}", {}, link = false) }
                 itemsIndexed(exactMatches) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(exactMatches, i) } }
             }
-            if (discoveryTracks.isNotEmpty()) {
-                item { SectionHeader("Discovery Results", "${discoveryTracks.size}", {}, link = false) }
-                item {
-                    Row(Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
-                        PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
-                    }
-                }
-                itemsIndexed(discoveryTracks.filter { it.playbackStatus == "PLAYABLE" }) { i, t ->
-                    TrackRow(vm, t, Modifier.entrance(i)) { vm.playFrom(results, results.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) }
-                }
-                items(discoveryTracks.filter { it.playbackStatus != "PLAYABLE" }) { t ->
-                    Text("${t.title} · ${t.artist} — ${t.playbackStatus}",
-                        color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                }
-            }
             if (mainstreamTracks.isNotEmpty()) {
                 item { SectionHeader("Mainstream Catalog · Metadata only", "${mainstreamTracks.size}", {}, link = false) }
                 itemsIndexed(mainstreamTracks) { _, t ->
@@ -628,9 +612,29 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
                             Text("${t.artist} · ${t.album}", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val durationLabel = if (t.duration > 0) "${t.duration / 60}:${(t.duration % 60).toString().padStart(2, '0')}" else "Duration unavailable"
-                            Text("$durationLabel · METADATA_ONLY · No authorized free stream found", color = Muted, fontSize = 10.sp)
+                            val audioStatus = if ("audius" in providerErrors) "Audio availability unknown · provider error"
+                                else "No authorized free stream found in searched catalogs"
+                            Text("$durationLabel · METADATA_ONLY · $audioStatus", color = Muted, fontSize = 10.sp)
                         }
                     }
+                }
+            }
+
+            if (discoveryTracks.isNotEmpty()) {
+                item { SectionHeader("Discovery Results", "${discoveryTracks.size}", {}, link = false) }
+                if (results.isNotEmpty()) item {
+                    Row(Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GradientPill("Play all", Icons.Default.PlayArrow) { vm.play(results, 0) }
+                        PillButton("Shuffle", Icons.Default.Shuffle) { vm.shufflePlay(results) }
+                    }
+                }
+                itemsIndexed(discoveryTracks.filter { it.playbackStatus == "PLAYABLE" }) { i, t ->
+                    TrackRow(vm, t, Modifier.entrance(i)) { vm.playFrom(results, results.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) }
+                }
+                items(discoveryTracks.filter { it.playbackStatus != "PLAYABLE" }) { t ->
+                    val creditedOrUploader = if (t.providerArtistNames.isNotEmpty()) "Artist: ${t.displayArtist()}" else "Uploader: ${t.artist}"
+                    Text("${t.title} · $creditedOrUploader · ${t.versionLabel} — ${t.playbackStatus}",
+                        color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 }
             }
         }

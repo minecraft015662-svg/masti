@@ -64,7 +64,19 @@ data class Track(
     val metadataId: String = "",
     val originalRecordingVerified: Boolean = false,
     val providerLicense: String = "",
+    // Formal DDEX display-artist credits when supplied by Audius; never infer these from user.name.
+    val providerArtistNames: List<String> = emptyList(),
+    val isrc: String = "",
+    val coverOriginalSongTitle: String = "",
+    val coverOriginalArtist: String = "",
 )
+
+/** Prefer formal provider credits; otherwise make it explicit that an Audius name is the uploader. */
+fun Track.displayArtist(): String = when {
+    providerArtistNames.isNotEmpty() -> providerArtistNames.joinToString(", ")
+    providerId == "audius" -> "Uploader: $artist"
+    else -> artist
+}
 
 /** Use the exact provider URL resolved for this track. Never reconstruct it from mutable global state. */
 fun Track.playUrl(): String = localAudio ?: audioUrl

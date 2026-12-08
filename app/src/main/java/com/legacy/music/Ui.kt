@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.request.CachePolicy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -547,12 +548,23 @@ fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
     }
 }
 
+private fun artworkThumbnailUrl(url: String?, targetPx: Int): String? {
+    if (url.isNullOrBlank()) return null
+    if (targetPx <= 0 || !(url.contains("mzstatic.com") || url.contains("itunes.apple.com"))) return url
+    val edge = when { targetPx <= 180 -> 150; targetPx <= 360 -> 300; else -> 600 }
+    return url.replace(Regex("\\d+x\\d+bb"), "${edge}x${edge}bb")
+}
+
 @Composable
 private fun rememberImageRequest(url: String?, sizeDp: Int = 0): ImageRequest {
     val ctx = LocalContext.current
     val px = with(LocalDensity.current) { sizeDp.dp.roundToPx() }
-    return remember(url, px) {
-        ImageRequest.Builder(ctx).data(url?.takeIf { it.isNotBlank() }).crossfade(250)
+    val sizedUrl = artworkThumbnailUrl(url, px)
+    return remember(sizedUrl, px) {
+        ImageRequest.Builder(ctx).data(sizedUrl).crossfade(160)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .networkCachePolicy(CachePolicy.ENABLED)
             .apply { if (px > 0) size(px) }.build()
     }
 }
@@ -617,13 +629,12 @@ fun PlaylistCover(p: Playlist, size: Int) {
         Modifier.size(size.dp).clip(RoundedCornerShape(if (size >= 100) 8.dp else 6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
         Alignment.Center,
     ) {
+        Icon(Icons.Default.QueueMusic, null, tint = Accent, modifier = Modifier.size((size / 2.5f).dp))
         if (p.coverUrl.isNotBlank()) {
             AsyncImage(
                 model = rememberImageRequest(p.coverUrl, size), contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else {
-            Icon(Icons.Default.QueueMusic, null, tint = Accent, modifier = Modifier.size((size / 2.5f).dp))
         }
     }
 }
@@ -706,7 +717,7 @@ fun TrackRow(
                     Icon(Icons.Default.Check, "Downloaded", tint = PremiumGreen, modifier = Modifier.size(15.dp))
                 }
             }
-            Text(if (t.providerId == "audius") "Uploader: ${t.artist}" else t.artist,
+            Text(t.displayArtist(),
                 color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (t.id in busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -719,7 +730,9 @@ fun TrackRow(
                 DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; vm.addToQueue(t) })
                 DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
                 DropdownMenuItem(
-                    text = { Text(if (t.artist in following) "Unfollow ${t.artist}" else "Follow ${t.artist}") },
+                    text = { Text(if (t.providerId == "audius") {
+                        if (t.artist in following) "Unfollow creator ${t.artist}" else "Follow creator ${t.artist}"
+                    } else if (t.artist in following) "Unfollow ${t.artist}" else "Follow ${t.artist}") },
                     onClick = { menu = false; vm.toggleFollow(t.artist) },
                 )
                 DropdownMenuItem(text = { Text("Share") }, onClick = {
@@ -754,7 +767,7 @@ fun TrackRow(
                         Cover(t.localImage ?: t.image, 40)
                         Column(Modifier.padding(start = 10.dp)) {
                             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
+                            Text(t.displayArtist(), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 12.sp)
                         }
                     }
                     if (pls.isEmpty()) Text("You have no playlists yet. Tap \"New playlist\" to create one.", color = Muted)

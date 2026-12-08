@@ -132,6 +132,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val streamRetryCounts = mutableMapOf<String, Int>()
     private var recoveringPlayback = false
     private var playRequestGeneration = 0L
+    private data class VerifiedStream(val url: String, val verifiedAtMs: Long)
+    private val verifiedStreams = mutableMapOf<String, VerifiedStream>()
+    private var pendingTransitionValidationId: String? = null
 
     val isPremium get() = profile.value?.isPremium == true
     private fun toast(s: String) { message.tryEmit(s) }
@@ -404,7 +407,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val query = q.trim()
         if (query.isBlank()) return
         if (save) addHistory(query)
-        if (query.equals(lastQuery, ignoreCase = true) && (results.value.isNotEmpty() || mainstreamCatalogResults.value.isNotEmpty())) return
+        if (query.equals(lastQuery, ignoreCase = true) && searchProviderErrors.value.isEmpty() &&
+            (results.value.isNotEmpty() || mainstreamCatalogResults.value.isNotEmpty())) return
         if (query.equals(activeQuery, ignoreCase = true) && searchJob?.isActive == true) return
         searchJob?.cancel()
         activeQuery = query
@@ -421,17 +425,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             missingSongs.value = emptyList()
             artistResults.value = emptyList()
             albumResults.value = emptyList()
-            // Songs, artists and albums are searched at the same time
-            val (r, artists, albums) = coroutineScope {
-                val songs = async { runCatching { musicRepository.search(query) } }
-                val ar = async { runCatching { AudiusApi.searchArtists(query) }.getOrDefault(emptyList()) }
-                val al = async { runCatching { AudiusApi.searchAlbums(query) }.getOrDefault(emptyList()) }
-                Triple(songs.await(), ar.await(), al.await())
-            }
-            // A newer search replaced this one: let it handle the results and the loading bar
+            // Publish song/catalog hits as soon as the central search finishes. Artist and album
+            // discovery are supplemental requests and must not hold mainstream metadata rows back.
+            val songResult = runCatching { musicRepository.search(query) }
             if (!isActive) return@launch
             lastQuery = query
-            r.onSuccess { hybrid ->
+            songResult.onSuccess { hybrid ->
                 val playable = (hybrid.exactMatches + hybrid.discoveryResults)
                     .filter { it.status == TrackPlaybackStatus.PLAYABLE }
                 exactMatchResults.value = hybrid.exactMatches.map { it.track }
@@ -450,21 +449,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 missingSongs.value = hybrid.mainstreamCatalog.map { it.title }.distinct()
                 searchDiagnostics.value = hybrid.providerCounts
                 searchProviderErrors.value = hybrid.providerErrors
-                artistResults.value = artists
-                albumResults.value = albums
-                if (playable.isEmpty() && artists.isEmpty() && albums.isEmpty() && hybrid.mainstreamCatalog.isEmpty() && hybrid.providerErrors.isEmpty()) toast("No catalog results found for \"$query\".")
+                if (playable.isEmpty() && hybrid.mainstreamCatalog.isEmpty() && hybrid.providerErrors.isEmpty()) {
+                    toast("No catalog song matches were found for \"$query\".")
+                }
             }.onFailure {
-                results.value = emptyList()
-                exactMatchResults.value = emptyList()
-                discoveryResults.value = emptyList()
-                mainstreamCatalogResults.value = emptyList()
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 searchDiagnostics.value = emptyMap()
                 searchProviderErrors.value = mapOf("search" to (it.javaClass.simpleName.ifBlank { "UnknownError" }))
-                missingSongs.value = emptyList()
-                artistResults.value = emptyList()
-                albumResults.value = emptyList()
-                toast("Search failed. Check your internet connection.")
+                toast("Song search failed. Check your internet connection.")
             }
+
+            // Artist and playlist discovery is useful, but it is not allowed to delay the song catalog.
+            val (artists, albums) = coroutineScope {
+                val artistJob = async { runCatching { AudiusApi.searchArtists(query) }.getOrDefault(emptyList()) }
+                val albumJob = async { runCatching { AudiusApi.searchAlbums(query) }.getOrDefault(emptyList()) }
+                artistJob.await() to albumJob.await()
+            }
+            if (!isActive) return@launch
+            artistResults.value = artists
+            albumResults.value = albums
             searching.value = false
         }
     }
@@ -476,6 +479,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         controller = c
         c.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) = sync(player)
+
+            /**
+             * Playlist and autoplay entries may have old URLs or legacy permission fields. Pause at
+             * every non-downloaded item transition and refresh provider rights + stream reachability
+             * before allowing Media3 to continue. The just-preflighted current item is cached briefly
+             * to avoid probing it a second time when setMediaItems emits its initial transition.
+             */
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val index = c.currentMediaItemIndex
+                val itemId = mediaItem?.mediaId ?: return
+                val current = queue.getOrNull(index)?.takeIf { it.id == itemId } ?: return
+                if (current.localAudio != null || hasRecentStreamVerification(current)) return
+                if (pendingTransitionValidationId == itemId) return
+
+                val shouldResume = c.playWhenReady
+                val expectedGeneration = playRequestGeneration
+                pendingTransitionValidationId = itemId
+                c.pause()
+                viewModelScope.launch {
+                    try {
+                        val verified = verifiedTrackForPlayback(current)
+                        // A newer play/skip request may have selected a different queue item while
+                        // the rights refresh was in flight. Never replace or resume that item.
+                        if (expectedGeneration != playRequestGeneration ||
+                            c.currentMediaItemIndex != index || c.currentMediaItem?.mediaId != itemId) return@launch
+
+                        if (verified == null) {
+                            toast("Skipping ${current.title}: its stream is unavailable or restricted.")
+                            val updated = queue.toMutableList().also { if (index in it.indices) it.removeAt(index) }
+                            queue = updated
+                            queueList.value = updated
+                            if (c.mediaItemCount > 1) c.removeMediaItem(index) else c.clearMediaItems()
+                            return@launch
+                        }
+
+                        queue = queue.toMutableList().also { if (index in it.indices) it[index] = verified }
+                        queueList.value = queue
+                        val position = c.currentPosition.coerceAtLeast(0L)
+                        c.replaceMediaItem(index, verified.toItem())
+                        c.seekTo(index, position)
+                        c.prepare()
+                        if (shouldResume) c.play()
+                    } finally {
+                        if (pendingTransitionValidationId == itemId) pendingTransitionValidationId = null
+                    }
+                }
+            }
 
             override fun onPlayerError(error: PlaybackException) {
                 // First retry this Audius track on another official node; only then advance the queue.
@@ -493,7 +543,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             val failed = c.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
                             val alternative = AudiusApi.resolveAlternativeStream(current, failed)
                             if (alternative != null && index in queue.indices) {
-                                val repaired = current.copy(audioUrl = alternative)
+                                val repaired = current.copy(audioUrl = alternative, playbackStatus = TrackPlaybackStatus.PLAYABLE.name)
+                                verifiedStreams[current.id] = VerifiedStream(alternative, System.currentTimeMillis())
                                 queue = queue.toMutableList().also { it[index] = repaired }
                                 queueList.value = queue
                                 val resumeAt = c.currentPosition.coerceAtLeast(0L)
@@ -535,9 +586,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         nowPlaying.value = m?.let {
             Now(id ?: "", it.title?.toString() ?: "", it.artist?.toString() ?: "", it.artworkUri?.toString() ?: "", p.isPlaying)
         }
-        if (id != null && id != lastId) {
+        val currentTrack = queue.getOrNull(p.currentMediaItemIndex)
+        val currentTrackVerified = currentTrack?.localAudio != null || currentTrack?.let { hasRecentStreamVerification(it) } == true
+        if (p.isPlaying && currentTrackVerified && id != null && id != lastId) {
             lastId = id
-            queue.find { it.id == id }?.let { noteRecent(it) }
+            currentTrack?.let { noteRecent(it) }
         }
         maybeAutoplay(p)
     }
@@ -619,13 +672,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun resolve(t: Track) = downloads.items.value.find { it.id == t.id } ?: t
 
+    private fun hasRecentStreamVerification(track: Track): Boolean {
+        if (track.localAudio != null) return true
+        val verified = verifiedStreams[track.id] ?: return false
+        if (System.currentTimeMillis() - verified.verifiedAtMs > 45_000L || track.audioUrl != verified.url) {
+            verifiedStreams.remove(track.id)
+            return false
+        }
+        return true
+    }
+
+    /** Resolve only providers with an explicit app-level permission decision and a reachable audio response. */
+    private suspend fun verifiedTrackForPlayback(track: Track): Track? {
+        val current = resolve(track)
+        if (current.localAudio != null) return current
+        if (current.providerId != "audius") return null
+        // StreamResolver refreshes current provider rights/eligibility before it probes the stream.
+        val url = StreamResolver.resolve(current) ?: return null
+        verifiedStreams[current.id] = VerifiedStream(url, System.currentTimeMillis())
+        if (verifiedStreams.size > 100) {
+            val cutoff = System.currentTimeMillis() - 45_000L
+            verifiedStreams.entries.removeIf { it.value.verifiedAtMs < cutoff }
+        }
+        return current.copy(audioUrl = url, playbackStatus = TrackPlaybackStatus.PLAYABLE.name)
+    }
+
     private fun Track.toItem(): MediaItem {
         val img = localImage ?: image
         return MediaItem.Builder()
             .setMediaId(id)
             .setUri(playUrl())
             .setMediaMetadata(
-                MediaMetadata.Builder().setTitle(title).setArtist(artist)
+                MediaMetadata.Builder().setTitle(title)
+                    .setArtist(displayArtist())
                     .setArtworkUri(img.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }).build()
             ).build()
     }
@@ -635,24 +714,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) return
         val selectedIndex = index.coerceIn(0, list.lastIndex)
         val generation = ++playRequestGeneration
-        streamRetryCounts.remove(list[selectedIndex].id)
-        queue = list
-        queueList.value = list
-        autoIds.value = emptySet()
-        autoFor = null
+        val requestedQueue = list.toList()
         viewModelScope.launch {
-            val selected = resolve(list[selectedIndex])
-            val playableUrl = if (selected.localAudio != null) selected.localAudio else AudiusMusicProvider.resolvePlayback(selected)
+            val verified = verifiedTrackForPlayback(requestedQueue[selectedIndex])
             if (generation != playRequestGeneration) return@launch
-            if (playableUrl.isNullOrBlank()) {
+            if (verified == null) {
                 toast("This track cannot be streamed right now. It may be restricted or unavailable.")
                 return@launch
             }
+            val readyQueue = requestedQueue.toMutableList().also { it[selectedIndex] = verified }
             if (generation != playRequestGeneration) return@launch
-            val verified = if (selected.localAudio == null) selected.copy(audioUrl = playableUrl) else selected
-            queue = queue.toMutableList().also { it[selectedIndex] = verified }
-            queueList.value = queue
-            c.setMediaItems(queue.map { resolve(it).toItem() }, selectedIndex, 0L)
+            // Commit queue/player state only after the selected item has passed the stream check.
+            queue = readyQueue
+            queueList.value = readyQueue
+            streamRetryCounts.remove(verified.id)
+            autoIds.value = emptySet()
+            autoFor = null
+            c.setMediaItems(readyQueue.map { resolve(it).toItem() }, selectedIndex, 0L)
             c.prepare(); c.play()
         }
     }
@@ -730,22 +808,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Plays the song right after the current one. */
-    fun playNext(t: Track) {
-        val c = controller ?: return toast("The player isn't ready yet. Try again in a moment.")
-        if (c.mediaItemCount == 0) return play(listOf(t), 0)
+    fun playNext(t: Track) = viewModelScope.launch {
+        val c = controller ?: return@launch toast("The player isn't ready yet. Try again in a moment.")
+        if (c.mediaItemCount == 0) return@launch play(listOf(t), 0)
+        val verified = verifiedTrackForPlayback(t)
+            ?: return@launch toast("This track is restricted or its audio stream is unavailable.")
         val at = (c.currentMediaItemIndex + 1).coerceIn(0, c.mediaItemCount)
-        c.addMediaItem(at, resolve(t).toItem())
-        queue = queue.toMutableList().apply { add(at.coerceAtMost(size), t) }
+        c.addMediaItem(at, verified.toItem())
+        queue = queue.toMutableList().apply { add(at.coerceAtMost(size), verified) }
         queueList.value = queue
         toast("Playing next: ${t.title}")
     }
 
-    /** Adds the song to the end of the queue. */
-    fun addToQueue(t: Track) {
-        val c = controller ?: return toast("The player isn't ready yet. Try again in a moment.")
-        if (c.mediaItemCount == 0) return play(listOf(t), 0)
-        c.addMediaItem(resolve(t).toItem())
-        queue = queue + t
+    /** Adds the song to the end of the queue only after an authorized stream is verified. */
+    fun addToQueue(t: Track) = viewModelScope.launch {
+        val c = controller ?: return@launch toast("The player isn't ready yet. Try again in a moment.")
+        if (c.mediaItemCount == 0) return@launch play(listOf(t), 0)
+        val verified = verifiedTrackForPlayback(t)
+            ?: return@launch toast("This track is restricted or its audio stream is unavailable.")
+        c.addMediaItem(verified.toItem())
+        queue = queue + verified
         queueList.value = queue
         toast("Added to queue: ${t.title}")
     }

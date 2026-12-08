@@ -40,7 +40,7 @@ class DownloadStore(ctx: Context) {
     suspend fun download(t: Track) = withContext(Dispatchers.IO) {
         val audio = File(dir, "${t.id}.mp3")
         // Use a fresh, verified official stream URL. Never rebuild it from mutable host state.
-        val streamUrl = AudiusApi.resolvePlayableStream(t)
+        val streamUrl = StreamResolver.resolve(t)
             ?: throw java.io.IOException("This track is unavailable or its creator restricts API streaming")
         fetchTo(streamUrl, audio)
         val cover = File(dir, "${t.id}.jpg")

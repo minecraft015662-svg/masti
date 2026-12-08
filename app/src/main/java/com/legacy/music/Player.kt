@@ -83,7 +83,7 @@ private fun QueueRow(t: Track, onClick: () -> Unit, onRemove: () -> Unit) {
         Cover(t.localImage ?: t.image, 52)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-            Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 13.sp)
+            Text(t.displayArtist(), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, fontSize = 13.sp)
         }
         IconButton(onRemove) { Icon(Icons.Default.Close, "Remove from queue", tint = Muted) }
     }
@@ -280,7 +280,7 @@ private fun UpNextCard(next: Track?, autoOn: Boolean, isAuto: Boolean, onToggleA
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
                         Text(if (isAuto) "Up next (autoplay)" else "Up next", color = Muted, fontSize = 11.sp)
                         Text(t.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(t.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(t.displayArtist(), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             } else {

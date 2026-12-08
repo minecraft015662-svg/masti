@@ -66,3 +66,13 @@ Made by Sarthak34
 ## Audius streaming repair
 
 See [STREAMING_REPAIR_NOTES.md](STREAMING_REPAIR_NOTES.md) for the provider eligibility rules, retry behavior, build limitations, and device smoke-test checklist.
+
+## Version 2.3 — search, playback and performance hardening
+
+- iTunes Search API metadata is searched independently in IN/US storefronts; it provides identity and artwork only, never playback.
+- Audius searches relevant and popular pages with offset pagination. Artist identity is based on formal DDEX credits when provided, not the uploader profile.
+- Exact Match is intentionally conservative: exact title, credited artist, ISRC, matching album name, duration, non-cover/version metadata and an authorized reachable stream are required. Many Audius uploads do not expose an album title, so they remain Discovery rather than being incorrectly labelled Original.
+- Non-downloaded queue/autoplay tracks are rights-refreshed and stream-probed when they become current; failed or restricted items are skipped with an explanation.
+- Search cache namespace, cancellation, diagnostics and artwork memory/disk caching were updated. The existing Compose UI and Media3 background service remain in place.
+
+See [MASSIVE_OVERHAUL_CHANGELOG.md](MASSIVE_OVERHAUL_CHANGELOG.md) and [MASSIVE_OVERHAUL_TEST_REPORT.md](MASSIVE_OVERHAUL_TEST_REPORT.md) for details and verification limits. No APK is included because an Android SDK/Gradle build was unavailable in the editing environment.
