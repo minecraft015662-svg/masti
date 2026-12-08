@@ -34,8 +34,33 @@ fun OwnerPanel(vm: AppViewModel, onBack: () -> Unit) {
             Tab(tab == 0, { tab = 0 }) { Text("Users", Modifier.padding(14.dp)) }
             Tab(tab == 1, { tab = 1 }) { Text("Playlists", Modifier.padding(14.dp)) }
             Tab(tab == 2, { tab = 2 }) { Text("App control", Modifier.padding(14.dp)) }
+            Tab(tab == 3, { tab = 3 }) { Text("Nodes", Modifier.padding(14.dp)) }
         }
-        when (tab) { 0 -> UsersTab(vm); 1 -> PlaylistsTab(vm); else -> ControlTab(vm) }
+        when (tab) { 0 -> UsersTab(vm); 1 -> PlaylistsTab(vm); 2 -> ControlTab(vm); else -> NodesTab() }
+    }
+}
+
+@Composable
+private fun NodesTab() {
+    var status by remember { mutableStateOf<List<NodeStatus>>(emptyList()) }
+    var round by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(round) {
+        loading = true
+        status = LavalinkNodes.checkAll()
+        loading = false
+    }
+    val active = LavalinkNodes.best(status)
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Button({ round++ }, enabled = !loading) { Text(if (loading) "Checking..." else "Refresh") } }
+        items(status) { s ->
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
+                Text("Node ${s.number}  •  ${if (s.online) "ONLINE" else "OFFLINE"}" + if (s.number == active?.number) "  •  IN USE" else "",
+                    fontWeight = FontWeight.Bold, color = if (s.online) Accent else Muted)
+                Text(s.address, color = Muted, fontSize = 12.sp)
+                Text(s.detail, color = Muted, fontSize = 12.sp)
+            }
+        }
     }
 }
 

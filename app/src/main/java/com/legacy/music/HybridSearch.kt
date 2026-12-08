@@ -536,7 +536,9 @@ object MusicSearchManager {
         val supplementalTitles = if (metadata.isNotEmpty() && !hasTitleRelevantAudio)
             metadata.take(2).map { it.title }.distinctBy { it.lowercase(Locale.ROOT) }
         else emptyList()
-        val supplementalAudio = supplementalTitles.map { title -> async {
+        // Lavalink gives title hints only (spelling help); it never supplies audio to the app.
+        val nodeTitles = if (metadata.isEmpty() && !hasTitleRelevantAudio) LavalinkNodes.titleHints(query) else emptyList()
+        val supplementalAudio = (supplementalTitles + nodeTitles).map { title -> async {
             runCatching { AudiusFreeCatalogProvider.search(title) }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 android.util.Log.w("NovaSearch", "provider=audius title_query=$title error=${it.javaClass.simpleName}")
@@ -572,19 +574,20 @@ object MusicSearchManager {
             val meta = best?.first
             val metadataScore = best?.second ?: 0
             val titleOnlyScore = if (meta == null) SongMatcher.scoreQueryTitle(query, candidate.title) else 0
-            val relevant = if (meta == null) titleOnlyScore >= 55 else metadataScore >= 30
+            val queryScore = SongMatcher.scoreQueryTitle(query, candidate.title)
+            val relevant = queryScore >= 55 || metadataScore >= 30
             if (!relevant) {
                 android.util.Log.i("NovaSearch", "query=$query provider=${candidate.providerId} title=${candidate.title} score=${metadataScore.coerceAtLeast(titleOnlyScore)} reason=title_not_matched")
                 null
-            } else Triple(candidate, meta, if (meta == null) titleOnlyScore else metadataScore)
+            } else Triple(candidate, meta, maxOf(metadataScore, queryScore))
         }.sortedWith(compareByDescending<Triple<Track, SongMetadata?, Int>> { it.third }
             .thenBy { versionPriority(it.first.versionLabel) }
             .thenByDescending { it.first.plays })
-            .take(12)
+            .take(24)
 
         // A bounded concurrent preflight avoids serially waiting on 30 individual HTTP timeouts.
-        val probeLimit = kotlinx.coroutines.sync.Semaphore(4)
-        val probed = relevantCandidates.take(8).map { (candidate, meta, score) -> async {
+        val probeLimit = kotlinx.coroutines.sync.Semaphore(6)
+        val probed = relevantCandidates.map { (candidate, meta, score) -> async {
             probeLimit.withPermit {
                 val rightsAllowed = TrackRightsVerifier.canAttemptAudius(candidate)
                 val rightsUrl = if (rightsAllowed) StreamResolver.resolve(candidate) else null

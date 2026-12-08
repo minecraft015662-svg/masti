@@ -308,6 +308,7 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
     val shuffle by vm.shuffleOn.collectAsState()
     val repeat by vm.repeatMode.collectAsState()
     val speed by vm.speed.collectAsState()
+    val bass by vm.bass.collectAsState()
     val sleep by vm.sleepMinutes.collectAsState()
     val queue by vm.queueList.collectAsState()
     val qIndex by vm.queueIndex.collectAsState()
@@ -451,6 +452,7 @@ fun PlayerScreen(vm: AppViewModel, onClose: () -> Unit, openPlaylist: (Playlist)
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton({ vm.cycleSpeed() }) { Text("${speedText}x", color = Color.White, fontSize = 16.sp) }
+                        TextButton({ vm.cycleBass() }) { Text(if (bass == 0) "Bass" else "Bass $bass", color = tint(bass > 0), fontSize = 14.sp) }
                         IconButton({ if (isDl) vm.currentTrack()?.let { vm.removeDownload(it) } else vm.currentTrack()?.let { vm.download(it) } }) {
                             Icon(
                                 if (isDl) Icons.Default.CheckCircle else Icons.Default.Download, "Download",

@@ -91,6 +91,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val position = MutableStateFlow(0L)
     val duration = MutableStateFlow(0L)
     val shuffleOn = MutableStateFlow(false)
+    /** 0 Off, 1 Low, 2 Medium, 3 High. PlaybackService watches this preference. */
+    val bass = MutableStateFlow(prefs.getInt("bass", 0))
     val repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val speed = MutableStateFlow(1f)
     val sleepMinutes = MutableStateFlow(0)
@@ -434,7 +436,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val playable = (hybrid.exactMatches + hybrid.discoveryResults)
                     .filter { it.status == TrackPlaybackStatus.PLAYABLE }
                 exactMatchResults.value = hybrid.exactMatches.map { it.track }
-                discoveryResults.value = hybrid.discoveryResults.map { it.track }
+                discoveryResults.value = hybrid.discoveryResults.filter { it.status == TrackPlaybackStatus.PLAYABLE }.map { it.track }
                 mainstreamCatalogResults.value = hybrid.mainstreamCatalog.map { meta ->
                     Track(
                         id = "itunes_${meta.id}", title = meta.title, artist = meta.artist,
@@ -771,6 +773,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         c.repeatMode = m
         repeatMode.value = m
+    }
+
+    fun cycleBass() {
+        val next = (bass.value + 1) % 4
+        bass.value = next
+        prefs.edit().putInt("bass", next).apply()
+        toast("Bass: " + listOf("Off", "Low", "Medium", "High")[next])
     }
 
     fun cycleSpeed() {

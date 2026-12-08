@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Plain HTTP is allowed only for the Lavalink nodes -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">paid1.zenithhost.online</domain>
+        <domain includeSubdomains="false">lavalink.legacycloud.fun</domain>
+        <domain includeSubdomains="false">play.zenithhost.online</domain>
+    </domain-config>
+</network-security-config>

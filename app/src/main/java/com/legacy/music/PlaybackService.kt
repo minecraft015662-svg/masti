@@ -1,6 +1,9 @@
 package com.legacy.music
 
 import android.content.Intent
+import android.content.SharedPreferences
+import android.media.AudioManager
+import android.media.audiofx.BassBoost
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -22,6 +25,20 @@ import androidx.media3.session.MediaSessionService
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var cache: SimpleCache? = null
+    private var bassBoost: BassBoost? = null
+    private val prefs by lazy { getSharedPreferences("legacy", MODE_PRIVATE) }
+    // Held in a field: SharedPreferences keeps only a weak reference to listeners
+    private val bassListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "bass") applyBass() }
+
+    private fun applyBass() {
+        val level = prefs.getInt("bass", 0).coerceIn(0, 3)
+        runCatching {
+            bassBoost?.let {
+                it.setStrength((level * 333).toShort())
+                it.enabled = level > 0
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -51,6 +68,12 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
+        val audioSession = (getSystemService(AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
+        player.setAudioSessionId(audioSession)
+        // Some phones have no bass effect; playback must still work there
+        bassBoost = runCatching { BassBoost(0, audioSession) }.getOrNull()
+        applyBass()
+        prefs.registerOnSharedPreferenceChangeListener(bassListener)
         session = MediaSession.Builder(this, player).build()
     }
 
@@ -65,6 +88,9 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         session?.run { player.release(); release() }
         session = null
+        prefs.unregisterOnSharedPreferenceChangeListener(bassListener)
+        bassBoost?.release()
+        bassBoost = null
         cache?.release()
         cache = null
         super.onDestroy()
