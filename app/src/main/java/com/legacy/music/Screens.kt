@@ -404,9 +404,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
     var ytNote by remember(q) { mutableStateOf("") }
     var ytPlaying by remember { mutableStateOf<Pair<List<YtVideo>, Int>?>(null) }
     var ytRequest by remember(q) { mutableIntStateOf(0) }
-    // Runs only on request: each YouTube search uses up part of the daily limit
+    // Auto-runs after the user stops typing (debounced) and is cached, to save the daily YouTube quota
     LaunchedEffect(q, ytRequest) {
-        if (ytRequest == 0 || q.isBlank()) return@LaunchedEffect
+        if (q.trim().length < 3 || !online) return@LaunchedEffect
+        if (ytRequest == 0) kotlinx.coroutines.delay(900)
         ytNote = "Searching YouTube..."
         try {
             ytHits = YouTubeApi.search(q)
@@ -532,7 +533,6 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             // ----- Results: Artist, Album, Album songs, then every matching song (most played first) -----
             item {
                 Column(Modifier.padding(16.dp, 8.dp)) {
-                    PillButton("Search YouTube", Icons.Default.PlayArrow) { ytRequest++ }
                     if (ytNote.isNotBlank()) Text(ytNote, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                 }
             }
