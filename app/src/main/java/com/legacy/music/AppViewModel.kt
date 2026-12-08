@@ -461,6 +461,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 toast("Song search failed. Check your internet connection.")
             }
 
+            // Jamendo: free legal full-length streams, appended to the playable list
+            val jamendo = runCatching { JamendoApi.search(query) }.getOrDefault(emptyList())
+            if (!isActive) return@launch
+            if (jamendo.isNotEmpty()) {
+                discoveryResults.value = discoveryResults.value + jamendo
+                results.value = results.value + jamendo
+            }
+
             // Artist and playlist discovery is useful, but it is not allowed to delay the song catalog.
             val (artists, albums) = coroutineScope {
                 val artistJob = async { runCatching { AudiusApi.searchArtists(query) }.getOrDefault(emptyList()) }
@@ -688,6 +696,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun verifiedTrackForPlayback(track: Track): Track? {
         val current = resolve(track)
         if (current.localAudio != null) return current
+        if (current.providerId == "jamendo") return current.takeIf { it.audioUrl.startsWith("https://") }
         if (current.providerId != "audius") return null
         // StreamResolver refreshes current provider rights/eligibility before it probes the stream.
         val url = StreamResolver.resolve(current) ?: return null

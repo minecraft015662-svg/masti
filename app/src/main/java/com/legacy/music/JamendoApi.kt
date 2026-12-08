@@ -1,94 +1,56 @@
 package com.legacy.music
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.concurrent.ConcurrentHashMap
 
-@Serializable
-private data class AResponse(val data: List<ATrack> = emptyList())
-
-@Serializable
-private data class AUser(val name: String = "")
-
-@Serializable
-private data class AArtwork(
-    @SerialName("150x150") val small: String? = null,
-    @SerialName("480x480") val medium: String? = null,
-    @SerialName("1000x1000") val large: String? = null,
-)
-
-@Serializable
-private data class ATrack(
-    val id: String,
-    val title: String = "",
-    val user: AUser = AUser(),
-    val artwork: AArtwork? = null,
-    @SerialName("is_streamable") val isStreamable: Boolean = true,
-)
-
-/**
- * Free music source: Audius (koi API key / client id nahi chahiye).
- * Naam JamendoApi isliye rakha hai taaki baaki code me kuch change na karna pade.
- */
+/** Jamendo: free, legal full-length streams (independent artists, Creative Commons). */
 object JamendoApi {
-    val http = OkHttpClient()
-    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+    private val cache = ConcurrentHashMap<String, List<Track>>()
+    private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
-    private const val BASE = "https://api.audius.co/v1"
-    private const val APP = "NovaMusic"
-
-    suspend fun popular(): List<Track> = fetch("tracks/trending", mapOf("time" to "week"))
-
-    /** India feed: Hindi, Punjabi, Bollywood, Desi hip hop... sab ka mix. */
-    suspend fun india(): List<Track> = coroutineScope {
-        val queries = listOf("hindi", "punjabi", "bollywood", "desi hip hop", "bhojpuri", "tamil", "telugu")
-        val lists = queries.map { q ->
-            async {
-                runCatching { fetch("tracks/search", mapOf("query" to q, "sort_method" to "popular")) }
-                    .getOrDefault(emptyList())
+    suspend fun search(query: String, limit: Int = 30): List<Track> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty() || JamendoConfig.CLIENT_ID.startsWith("PASTE")) return@withContext emptyList()
+        cache[q.lowercase()]?.let { return@withContext it }
+        val url = "https://api.jamendo.com/v3.0/tracks/".toHttpUrl().newBuilder()
+            .addQueryParameter("client_id", JamendoConfig.CLIENT_ID)
+            .addQueryParameter("format", "json")
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("search", q)
+            .addQueryParameter("audioformat", "mp32")
+            .addQueryParameter("imagesize", "300")
+            .addQueryParameter("order", "popularity_total")
+            .build()
+        val tracks = AudiusApi.http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            check(r.isSuccessful) { "Jamendo HTTP ${r.code}" }
+            val results = Json.parseToJsonElement(r.body!!.string()).jsonObject["results"] as? JsonArray ?: JsonArray(emptyList())
+            results.mapNotNull { e ->
+                val o = e as? JsonObject ?: return@mapNotNull null
+                val audio = o.s("audio")
+                if (audio.isBlank() || !audio.startsWith("https://")) return@mapNotNull null
+                Track(
+                    id = "jamendo_${o.s("id")}",
+                    title = o.s("name"),
+                    artist = o.s("artist_name"),
+                    image = o.s("image").ifBlank { o.s("album_image") },
+                    audioUrl = audio,
+                    album = o.s("album_name"),
+                    duration = o.s("duration").toIntOrNull() ?: 0,
+                    providerId = "jamendo",
+                    attribution = "Jamendo",
+                    attributionUrl = o.s("shareurl"),
+                    providerTermsUrl = "https://www.jamendo.com/legal/terms-of-use",
+                    licenseNotice = "Streamed via the Jamendo API.",
+                    providerLicense = o.s("license_ccurl"),
+                    playbackStatus = TrackPlaybackStatus.PLAYABLE.name,
+                )
             }
-        }.awaitAll()
-        val out = ArrayList<Track>()
-        var i = 0
-        while (out.size < 40 && lists.any { i < it.size }) {
-            lists.forEach { l -> l.getOrNull(i)?.let { out.add(it) } }
-            i++
         }
-        out.distinctBy { it.id }
+        if (tracks.isNotEmpty()) cache[q.lowercase()] = tracks
+        tracks
     }
-    suspend fun search(q: String): List<Track> = fetch("tracks/search", mapOf("query" to q))
-
-    private suspend fun fetch(path: String, extra: Map<String, String>): List<Track> =
-        withContext(Dispatchers.IO) {
-            val url = "$BASE/$path".toHttpUrl().newBuilder()
-                .addQueryParameter("app_name", APP)
-                .addQueryParameter("limit", "30")
-                .apply { extra.forEach { (k, v) -> addQueryParameter(k, v) } }
-                .build()
-            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                if (!r.isSuccessful) error("Audius HTTP ${r.code}")
-                json.decodeFromString<AResponse>(r.body!!.string()).data
-                    .filter { it.isStreamable }
-                    .map {
-                        val stream = "$BASE/tracks/${it.id}/stream?app_name=$APP"
-                        Track(
-                            id = it.id,
-                            title = it.title,
-                            artist = it.user.name,
-                            image = it.artwork?.medium ?: it.artwork?.small ?: it.artwork?.large ?: "",
-                            audioUrl = stream,
-                            downloadUrl = stream,
-                            downloadAllowed = true,
-                        )
-                    }
-            }
-        }
 }
