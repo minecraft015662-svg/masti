@@ -27,6 +27,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Response
 import okhttp3.Request
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException

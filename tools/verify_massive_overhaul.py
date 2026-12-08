@@ -64,7 +64,7 @@ checks = {
     "provider failure is distinguished from genuine no results": "Search incomplete" in screens and "providerErrors" in screens,
     "only stream-verified results get a playable row": 'discoveryTracks.filter { it.playbackStatus == "PLAYABLE" }' in screens,
     "artwork uses memory and disk image caches": "memoryCachePolicy(CachePolicy.ENABLED)" in ui and "diskCachePolicy(CachePolicy.ENABLED)" in ui,
-    "shared image loader has bounded memory and disk caches": "maxSizePercent(this@NovaApp, 0.20)" in app and "maxSizePercent(0.035)" in app,
+    "shared image loader has bounded memory and disk caches": "MemoryCache.Builder(this@NovaApp).maxSizePercent(0.20).build()" in app and "maxSizePercent(0.035)" in app,
     "artwork request size is bounded for thumbnails": "if (px > 0) size(px)" in ui,
     "background Media3 MediaSession is retained": "class PlaybackService : MediaSessionService()" in service and "MediaSession.Builder" in service,
     "existing owner panel remains present": (SRC / "OwnerPanel.kt").exists(),

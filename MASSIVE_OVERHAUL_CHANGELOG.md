@@ -38,3 +38,10 @@ This is an update to the existing Android Kotlin application, not a replacement 
 - A large portion of Audius creator uploads do not contain complete DDEX artist, ISRC and album evidence. They therefore remain Unverified/Discovery. Exact Match can legitimately be empty even when an Apple metadata match exists.
 - Audius popularity is only known within the Audius catalog; iTunes does not provide a public popularity score in its Search API response used here.
 - The app currently targets Android. There is no macOS project or responsive desktop build in the inspected source tree.
+
+## Follow-up build-error correction (8 Dec 2026)
+
+- Fixed the missing `java.util.Locale` import used by Audius version-label normalization.
+- Corrected Coil memory-cache initialization to `MemoryCache.Builder(applicationContext).maxSizePercent(0.20)`.
+- Preserved existing image disk cache and GIF decoder configuration.
+- Added `tools/verify_reported_build_errors.py` and `BUILD_ERROR_FIX_REPORT.md` for repeatable source checks.

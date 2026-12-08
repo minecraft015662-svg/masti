@@ -13,7 +13,7 @@ import coil.memory.MemoryCache
 class NovaApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .memoryCache {
-            MemoryCache.Builder().maxSizePercent(this@NovaApp, 0.20).build()
+            MemoryCache.Builder(this@NovaApp).maxSizePercent(0.20).build()
         }
         .diskCache {
             DiskCache.Builder()
