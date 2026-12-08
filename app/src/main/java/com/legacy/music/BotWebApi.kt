@@ -1,0 +1,70 @@
+package com.legacy.music
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Public, read-only bridge to the existing NOVA Discord website. */
+object BotWebApi {
+    private const val BASE = "https://music.sarthak.bond"
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS).build()
+
+    @Serializable private data class PlaylistResponse(val playlists: List<BotPlaylistDto> = emptyList())
+    @Serializable private data class PlaylistSongsResponse(val songs: List<BotSongDto> = emptyList())
+    @Serializable private data class SearchResponse(val results: List<BotSongDto> = emptyList())
+
+    @Serializable data class BotPlaylistDto(
+        val id: String, val code: String, @SerialName("owner_id") val ownerId: String,
+        @SerialName("owner_name") val ownerName: String = "Discord user",
+        @SerialName("avatar_url") val avatarUrl: String = "", val name: String,
+        val description: String = "", @SerialName("is_public") val isPublic: Boolean = true,
+        @SerialName("cover_url") val coverUrl: String = "", @SerialName("bg_url") val bgUrl: String = "",
+        val official: Boolean = false, @SerialName("owner_verified") val ownerVerified: Boolean = false,
+        val count: Int = 0, val source: String = "discord",
+    ) {
+        fun toPlaylist() = Playlist(id, ownerId, ownerName, name, true, coverUrl, bgUrl, official, ownerVerified, "discord", code)
+    }
+
+    @Serializable data class BotSongDto(
+        val id: String = "", val title: String = "Unknown song", val author: String = "",
+        val art: String = "", val uri: String = "", val duration: Int = 0,
+        val artist: String = "", val image: String = "",
+    ) {
+        val displayArtist: String get() = author.ifBlank { artist }
+        val displayArt: String get() = art.ifBlank { image }
+    }
+
+    private suspend fun get(path: String): String = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(BASE + path).header("Accept", "application/json")
+            .header("User-Agent", "NOVA-MUSIC-Android/3.0").get().build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("NOVA website HTTP ${response.code}")
+            response.body?.string()?.takeIf { it.isNotBlank() } ?: throw IOException("NOVA website returned an empty response")
+        }
+    }
+
+    suspend fun publicPlaylists(): List<Playlist> = runCatching {
+        json.decodeFromString<PlaylistResponse>(get("/api/app/public-playlists")).playlists.map { it.toPlaylist() }
+    }.getOrElse { android.util.Log.w("BotWebApi", "Public playlists unavailable: ${it.message}"); emptyList() }
+
+    suspend fun playlistSongs(code: String): List<BotSongDto> {
+        require(code.matches(Regex("[a-z0-9]{4,12}"))) { "Invalid playlist share code" }
+        return json.decodeFromString<PlaylistSongsResponse>(get("/api/app/playlist/$code")).songs
+    }
+
+    suspend fun search(query: String): List<BotSongDto> {
+        val url = (BASE + "/api/app/search").toHttpUrl().newBuilder().addQueryParameter("q", query.take(100)).build()
+        val path = url.encodedPath + "?" + url.encodedQuery
+        return json.decodeFromString<SearchResponse>(get(path)).results
+    }
+}

@@ -203,6 +203,7 @@ grant select on app_config to anon, authenticated;
 grant update on app_config to authenticated;
 
 grant select, update on profiles to authenticated;
+grant select on playlists, playlist_tracks to anon; -- RLS exposes only public playlists to anonymous website visitors
 grant select, insert, update, delete on playlists to authenticated;
 grant select, insert, delete on playlist_tracks to authenticated;
 

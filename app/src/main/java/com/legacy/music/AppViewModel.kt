@@ -61,6 +61,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val home = MutableStateFlow<List<Track>>(emptyList())
     val homeLoading = MutableStateFlow(true)
     val results = MutableStateFlow<List<Track>>(emptyList())
+    /** Metadata rows from the exact same Lavalink search used by the Discord website. */
+    val discordSearchResults = MutableStateFlow<List<Track>>(emptyList())
     val exactMatchResults = MutableStateFlow<List<Track>>(emptyList())
     val discoveryResults = MutableStateFlow<List<Track>>(emptyList())
     val mainstreamCatalogResults = MutableStateFlow<List<Track>>(emptyList())
@@ -367,6 +369,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearResults() {
         searchJob?.cancel()
         results.value = emptyList()
+        discordSearchResults.value = emptyList()
         exactMatchResults.value = emptyList()
         discoveryResults.value = emptyList()
         mainstreamCatalogResults.value = emptyList()
@@ -419,6 +422,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Clear query-bound rows immediately so a slower previous query cannot remain visible
             // while the new query is loading.
             results.value = emptyList()
+            discordSearchResults.value = emptyList()
             exactMatchResults.value = emptyList()
             discoveryResults.value = emptyList()
             mainstreamCatalogResults.value = emptyList()
@@ -430,7 +434,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Publish song/catalog hits as soon as the central search finishes. Artist and album
             // discovery are supplemental requests and must not hold mainstream metadata rows back.
             val songResult = runCatching { musicRepository.search(query) }
+            // The web panel's Lavalink endpoint is the source of truth for the Discord-side result list.
+            // These rows are metadata only until matched to a licensed in-app stream below.
+            val discordRows = runCatching { BotWebApi.search(query) }.getOrDefault(emptyList())
             if (!isActive) return@launch
+            discordSearchResults.value = discordRows.mapIndexed { index, row ->
+                Track(
+                    id = row.id.ifBlank { "discord-search-$index-${row.title.hashCode()}" },
+                    title = row.title, artist = row.author, image = row.art, audioUrl = "",
+                    duration = row.duration, providerId = "discord-web-metadata",
+                    playbackStatus = TrackPlaybackStatus.METADATA_ONLY.name,
+                    versionLabel = "Discord website result", attributionUrl = row.uri,
+                )
+            }
             lastQuery = query
             songResult.onSuccess { hybrid ->
                 val playable = (hybrid.exactMatches + hybrid.discoveryResults)
@@ -756,6 +772,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (autoplay.value && online.value) play(listOf(t), 0) else play(list, index)
     }
 
+    /** Resolve a Discord website result to a matching, rights-checked Audius stream. The Discord URI itself is never sent to ExoPlayer. */
+    fun playWebsiteTrack(track: Track) = viewModelScope.launch {
+        val wanted = normalizeSongTitle(track.title)
+        if (wanted.isBlank()) return@launch toast("This website result has no usable title.")
+        val candidates = runCatching { AudiusApi.search(track.title.take(100)) }.getOrDefault(emptyList())
+        val match = candidates.firstOrNull { candidate ->
+            normalizeSongTitle(candidate.title) == wanted &&
+                (track.duration <= 0 || candidate.duration <= 0 || kotlin.math.abs(candidate.duration - track.duration) <= 45)
+        } ?: return@launch toast("No matching licensed full-length stream is available in the app for this song.")
+        val verified = verifiedTrackForPlayback(match)
+            ?: return@launch toast("The matching stream is restricted or unavailable for in-app playback.")
+        play(listOf(verified), 0)
+    }
+
+    fun playWebsitePlaylist(tracks: List<Track>, shuffle: Boolean = false) = viewModelScope.launch {
+        val source = if (shuffle) tracks.shuffled() else tracks
+        val resolved = mutableListOf<Track>()
+        for (row in source.take(30)) {
+            val wanted = normalizeSongTitle(row.title)
+            if (wanted.isBlank()) continue
+            val candidates = runCatching { AudiusApi.search(row.title.take(100)) }.getOrDefault(emptyList())
+            val match = candidates.firstOrNull { candidate ->
+                normalizeSongTitle(candidate.title) == wanted &&
+                    (row.duration <= 0 || candidate.duration <= 0 || kotlin.math.abs(candidate.duration - row.duration) <= 45)
+            }
+            if (match != null) resolved += match
+        }
+        if (resolved.isEmpty()) return@launch toast("No songs in this Discord playlist have a matching in-app stream yet.")
+        play(resolved, 0)
+    }
+
+    private fun normalizeSongTitle(value: String): String = value.lowercase(java.util.Locale.ROOT)
+        .replace(Regex("\\([^)]*\\)|\\[[^]]*\\]"), " ")
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().replace(Regex("\\s+"), " ")
+
     // ---------- Full player controls ----------
     fun tick() {
         val c = controller ?: return
@@ -905,10 +956,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun loadPublic() {
-        runCatching {
+        val supabaseRows = runCatching {
             Supa.client.from("playlists").select { filter { eq("is_public", true) }; limit(50) }.decodeList<Playlist>()
-        }.onSuccess { publicPlaylists.value = it.sortedByDescending { p -> p.official } }
-            .onFailure { if (online.value) toast("Couldn't load public playlists: ${it.message?.take(100)}") }
+        }.onFailure { if (online.value) toast("Couldn't load Supabase playlists: ${it.message?.take(100)}") }
+            .getOrDefault(emptyList())
+        val discordRows = BotWebApi.publicPlaylists()
+        publicPlaylists.value = (supabaseRows + discordRows)
+            .distinctBy { it.id }
+            .sortedWith(compareByDescending<Playlist> { it.official }.thenBy { it.name.lowercase() })
     }
 
     fun refreshPlaylists() = viewModelScope.launch { loadPlaylists(); loadPublic() }
@@ -1009,10 +1064,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun playlistTracks(id: String): List<Track> = runCatching {
-        Supa.client.from("playlist_tracks").select {
-            filter { eq("playlist_id", id) }
-            order("added_at", Order.ASCENDING)
-        }.decodeList<PlaylistTrack>().map { it.toTrack() }.filterNot { it.isOldPreview() }
+        if (id.startsWith("discord:")) {
+            val code = id.removePrefix("discord:")
+            BotWebApi.playlistSongs(code).map { row ->
+                Track(
+                    id = row.id, title = row.title, artist = row.displayArtist,
+                    image = row.displayArt, audioUrl = "", duration = row.duration,
+                    providerId = "discord-web-metadata", playbackStatus = TrackPlaybackStatus.METADATA_ONLY.name,
+                    versionLabel = "Discord playlist result", attributionUrl = row.uri,
+                )
+            }
+        } else {
+            Supa.client.from("playlist_tracks").select {
+                filter { eq("playlist_id", id) }
+                order("added_at", Order.ASCENDING)
+            }.decodeList<PlaylistTrack>().map { it.toTrack() }.filterNot { it.isOldPreview() }
+        }
     }.getOrElse {
         toast("Couldn't load the songs in this playlist: ${it.message?.take(100)}")
         emptyList()

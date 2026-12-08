@@ -381,6 +381,8 @@ private fun AlbumTile(a: AlbumHit, selected: Boolean, modifier: Modifier = Modif
 @Composable
 fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit = {}) {
     val results by vm.results.collectAsState()
+    val discordRows by vm.discordSearchResults.collectAsState()
+    val mainstreamTracks by vm.mainstreamCatalogResults.collectAsState()
     val exactMatches by vm.exactMatchResults.collectAsState()
     val discoveryTracks by vm.discoveryResults.collectAsState()
     val providerErrors by vm.searchProviderErrors.collectAsState()
@@ -512,7 +514,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             }
         } else {
             // ----- Results: Artist, Album, Album songs, then every matching song (most played first) -----
-            val hasAny = results.isNotEmpty() || exactMatches.isNotEmpty() || discoveryTracks.isNotEmpty() ||
+            val hasAny = results.isNotEmpty() || discordRows.isNotEmpty() || mainstreamTracks.isNotEmpty() || exactMatches.isNotEmpty() || discoveryTracks.isNotEmpty() ||
                 artistHits.isNotEmpty() || albums.isNotEmpty()
             if (searching && !hasAny) items(5) { SkeletonRow() }
             if (!searching && !hasAny) item {
@@ -529,6 +531,28 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                     if (providerErrors.isNotEmpty()) {
                         Text("Provider diagnostics: ${providerErrors.entries.joinToString { "${it.key} (${it.value})" }}",
                             color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+
+            if (discordRows.isNotEmpty()) {
+                item { SectionHeader("Discord website results", "${discordRows.size}", {}, link = false) }
+                item {
+                    Text(
+                        "Same search results as music.sarthak.bond. The app finds a matching authorized stream before playing; website URLs are not played directly.",
+                        color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
+                    )
+                }
+                itemsIndexed(discordRows) { i, t ->
+                    TrackRow(vm, t, Modifier.entrance(i)) { vm.playWebsiteTrack(t) }
+                }
+            }
+
+            if (mainstreamTracks.isNotEmpty()) {
+                item { SectionHeader("Mainstream Catalog · Metadata only", "${mainstreamTracks.size}", {}, link = false) }
+                itemsIndexed(mainstreamTracks) { i, t ->
+                    TrackRow(vm, t, Modifier.entrance(i)) {
+                        vm.message.tryEmit("This catalog row is metadata only; no authorized full-length stream is available.")
                     }
                 }
             }
@@ -853,7 +877,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                                         Alignment.Center,
                                     ) { Text(p.ownerName.take(1).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                                     Spacer(Modifier.width(8.dp))
-                                    Text(p.ownerName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    Text(if (p.source == "discord") "Discord • ${p.ownerName}" else p.ownerName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                     if (p.ownerVerified) {
                                         Spacer(Modifier.width(4.dp))
                                         Icon(Icons.Default.Verified, null, tint = GoldTick, modifier = Modifier.size(14.dp))
@@ -864,19 +888,23 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                             }
                         }
                         Row(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GradientPill("Play", Icons.Default.PlayArrow, enabled = tracks.isNotEmpty()) { vm.play(tracks, 0) }
-                            PillButton("Shuffle", Icons.Default.Shuffle, enabled = tracks.isNotEmpty()) { vm.shufflePlay(tracks) }
+                            GradientPill("Play", Icons.Default.PlayArrow, enabled = tracks.isNotEmpty()) {
+                                if (p.source == "discord") vm.playWebsitePlaylist(tracks) else vm.play(tracks, 0)
+                            }
+                            PillButton("Shuffle", Icons.Default.Shuffle, enabled = tracks.isNotEmpty()) {
+                                if (p.source == "discord") vm.playWebsitePlaylist(tracks, shuffle = true) else vm.shufflePlay(tracks)
+                            }
                             if (mine) PillButton("Edit", Icons.Default.Edit) { edit = true }
                         }
                         Row(Modifier.padding(16.dp, 8.dp, 16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PillButton("Share", Icons.Default.Share) {
                                 val send = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "Listen to \"${p.name}\" by ${p.ownerName} on Nova Music (${tracks.size} songs)")
+                                    putExtra(Intent.EXTRA_TEXT, if (p.source == "discord") "https://music.sarthak.bond/p/${p.shareCode}" else "Listen to \"${p.name}\" by ${p.ownerName} on Nova Music (${tracks.size} songs)")
                                 }
                                 ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }
-                            PillButton("Download", Icons.Default.Download) { vm.downloadAll(tracks) }
+                            if (p.source != "discord") PillButton("Download", Icons.Default.Download) { vm.downloadAll(tracks) }
                         }
                     }
                 }
@@ -895,7 +923,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                 TrackRow(
                     vm, t, Modifier.entrance(i),
                     onRemove = if (mine) ({ vm.removeFromPlaylist(p.id, t.id) }) else null,
-                ) { vm.play(tracks, i) }
+                ) { if (p.source == "discord") vm.playWebsiteTrack(t) else vm.play(tracks, i) }
             }
         }
     }

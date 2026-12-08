@@ -671,7 +671,7 @@ fun PlaylistCard(p: Playlist, width: Int = 104, onClick: () -> Unit) {
             modifier = Modifier.padding(top = 6.dp),
         )
         Text(
-            if (p.official) "Official playlist" else "by ${p.ownerName}",
+            if (p.official) "Official playlist" else if (p.source == "discord") "Discord • by ${p.ownerName}" else "by ${p.ownerName}",
             color = if (p.official) GoldTick else Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -726,9 +726,11 @@ fun TrackRow(
             IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { Text(if (isLiked) "Unlike" else "Like") }, onClick = { menu = false; vm.toggleLike(t) })
-                DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; vm.playNext(t) })
-                DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; vm.addToQueue(t) })
-                DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
+                if (t.providerId !in setOf("discord-web-metadata", "itunes-metadata")) {
+                    DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; vm.playNext(t) })
+                    DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; vm.addToQueue(t) })
+                    DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
+                }
                 DropdownMenuItem(
                     text = { Text(if (t.providerId == "audius") {
                         if (t.artist in following) "Unfollow creator ${t.artist}" else "Follow creator ${t.artist}"
@@ -743,7 +745,7 @@ fun TrackRow(
                     }
                     ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 })
-                DropdownMenuItem(
+                if (t.providerId !in setOf("discord-web-metadata", "itunes-metadata")) DropdownMenuItem(
                     text = { Text(if (isDl) "Remove download" else if (vm.isPremium) "Download" else "Download (Premium)") },
                     onClick = { menu = false; if (isDl) vm.removeDownload(t) else vm.download(t) },
                 )
