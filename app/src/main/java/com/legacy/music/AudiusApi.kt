@@ -587,7 +587,8 @@ object AudiusApi {
             return Result.success(tracks)
         }
 
-        val first = listOf(async { run(text, "relevant") }, async { run(text, "popular") }).awaitAll()
+        val first = listOf(async { run(text, "relevant") }, async { run(text, "popular") },
+            async { run(text, "recent") }).awaitAll()
         // If Audius failed completely, preserve the network error rather than showing empty/fake results.
         if (first.all { it.isFailure }) throw first.first().exceptionOrNull() ?: IllegalStateException("Search failed")
         var pool = first.flatMap { it.getOrDefault(emptyList()) }

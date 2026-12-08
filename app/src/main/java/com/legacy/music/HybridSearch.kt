@@ -582,6 +582,7 @@ object MusicSearchManager {
             } else Triple(candidate, meta, maxOf(metadataScore, queryScore))
         }.sortedWith(compareByDescending<Triple<Track, SongMetadata?, Int>> { it.third }
             .thenBy { versionPriority(it.first.versionLabel) }
+            .thenByDescending { it.first.released }
             .thenByDescending { it.first.plays })
             .take(24)
 
@@ -620,6 +621,7 @@ object MusicSearchManager {
         val discovery = probed.filter { it.category == SearchCategory.DISCOVERY }
             .sortedWith(compareByDescending<MatchedSong> { it.score }
                 .thenBy { versionPriority(it.track.versionLabel) }
+                .thenByDescending { it.track.released }
                 .thenByDescending { it.track.plays })
         val counts = buildMap {
             metadataResults.forEachIndexed { index, result -> result.getOrNull()?.let { put(it.first, it.second.size) } }

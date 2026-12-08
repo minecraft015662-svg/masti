@@ -21,10 +21,10 @@ object LavalinkNodes {
     private val client = AudiusApi.http.newBuilder()
         .connectTimeout(3, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS).build()
 
-    private fun url(n: Config.Node, path: String) = HttpUrl.Builder()
+    private fun url(n: LavalinkConfig.Node, path: String) = HttpUrl.Builder()
         .scheme(if (n.secure) "https" else "http").host(n.host).port(n.port).addPathSegments(path)
 
-    private fun get(n: Config.Node, url: HttpUrl): JsonObject =
+    private fun get(n: LavalinkConfig.Node, url: HttpUrl): JsonObject =
         client.newCall(Request.Builder().url(url).header("Authorization", n.password).build()).execute().use { r ->
             check(r.isSuccessful) { "HTTP ${r.code}" }
             Json.parseToJsonElement(r.body!!.string()) as JsonObject
@@ -32,7 +32,7 @@ object LavalinkNodes {
 
     private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
-    private fun probe(index: Int, n: Config.Node): NodeStatus {
+    private fun probe(index: Int, n: LavalinkConfig.Node): NodeStatus {
         val address = "${n.host}:${n.port}"
         val start = System.currentTimeMillis()
         return runCatching {
@@ -48,7 +48,7 @@ object LavalinkNodes {
     }
 
     suspend fun checkAll(): List<NodeStatus> = withContext(Dispatchers.IO) {
-        coroutineScope { Config.LAVALINK_NODES.mapIndexed { i, n -> async { probe(i, n) } }.awaitAll() }
+        coroutineScope { LavalinkConfig.LAVALINK_NODES.mapIndexed { i, n -> async { probe(i, n) } }.awaitAll() }
     }
 
     /** The fastest node that answers. */
@@ -56,7 +56,7 @@ object LavalinkNodes {
 
     /** Up to two real song titles for a query. Tries the next node when one fails. */
     suspend fun titleHints(query: String): List<String> = withContext(Dispatchers.IO) {
-        for (n in Config.LAVALINK_NODES) {
+        for (n in LavalinkConfig.LAVALINK_NODES) {
             val titles = runCatching {
                 val u = url(n, "v4/loadtracks").addQueryParameter("identifier", "ytmsearch:$query").build()
                 val data = get(n, u)["data"] as JsonArray
