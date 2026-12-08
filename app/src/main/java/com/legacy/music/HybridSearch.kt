@@ -277,10 +277,10 @@ object TrackRightsVerifier {
 
 object StreamResolver {
     suspend fun resolve(track: Track): String? {
-        // The Audius adapter refreshes rights metadata before probing; a legacy saved Track is
-        // not permission evidence merely because it still contains an old stream URL.
-        if (track.providerId != "audius") return null
-        return AudiusFreeCatalogProvider.resolvePlayback(track)
+        // The webpanel is the single playback authority. It refreshes provider rights and probes
+        // the current stream before returning a URL; stale client-side URLs are never trusted.
+        if (track.providerId !in setOf("audius", "jamendo")) return null
+        return runCatching { BotWebApi.resolveStream(track.providerId, track.id) }.getOrNull()
     }
 }
 

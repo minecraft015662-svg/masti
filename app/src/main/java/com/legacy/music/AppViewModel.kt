@@ -712,9 +712,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun verifiedTrackForPlayback(track: Track): Track? {
         val current = resolve(track)
         if (current.localAudio != null) return current
-        if (current.providerId == "jamendo") return current.takeIf { it.audioUrl.startsWith("https://") }
-        if (current.providerId != "audius") return null
-        // StreamResolver refreshes current provider rights/eligibility before it probes the stream.
+        if (current.providerId !in setOf("audius", "jamendo")) return null
+        // The webpanel refreshes provider permissions and resolves a fresh URL for every attempt.
         val url = StreamResolver.resolve(current) ?: return null
         verifiedStreams[current.id] = VerifiedStream(url, System.currentTimeMillis())
         if (verifiedStreams.size > 100) {
@@ -956,12 +955,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun loadPublic() {
-        val supabaseRows = runCatching {
-            Supa.client.from("playlists").select { filter { eq("is_public", true) }; limit(50) }.decodeList<Playlist>()
-        }.onFailure { if (online.value) toast("Couldn't load Supabase playlists: ${it.message?.take(100)}") }
-            .getOrDefault(emptyList())
-        val discordRows = BotWebApi.publicPlaylists()
-        publicPlaylists.value = (supabaseRows + discordRows)
+        // The website panel is the single public-playlist source for the Android client.
+        // It merges Discord and Supabase public playlists and supplies their cover/banner URLs.
+        val websiteRows = BotWebApi.publicPlaylists()
+        publicPlaylists.value = websiteRows
             .distinctBy { it.id }
             .sortedWith(compareByDescending<Playlist> { it.official }.thenBy { it.name.lowercase() })
     }
@@ -1064,14 +1061,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun playlistTracks(id: String): List<Track> = runCatching {
-        if (id.startsWith("discord:")) {
-            val code = id.removePrefix("discord:")
-            BotWebApi.playlistSongs(code).map { row ->
+        if (id.startsWith("discord:") || id.startsWith("webpanel:")) {
+            BotWebApi.playlistSongs(id).map { row ->
                 Track(
                     id = row.id, title = row.title, artist = row.displayArtist,
                     image = row.displayArt, audioUrl = "", duration = row.duration,
                     providerId = "discord-web-metadata", playbackStatus = TrackPlaybackStatus.METADATA_ONLY.name,
-                    versionLabel = "Discord playlist result", attributionUrl = row.uri,
+                    versionLabel = "Website playlist result", attributionUrl = row.uri,
                 )
             }
         } else {

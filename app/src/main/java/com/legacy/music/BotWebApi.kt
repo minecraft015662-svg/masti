@@ -22,6 +22,7 @@ object BotWebApi {
     @Serializable private data class PlaylistResponse(val playlists: List<BotPlaylistDto> = emptyList())
     @Serializable private data class PlaylistSongsResponse(val songs: List<BotSongDto> = emptyList())
     @Serializable private data class SearchResponse(val results: List<BotSongDto> = emptyList())
+    @Serializable private data class ResolveResponse(val playable: Boolean = false, val url: String = "", val error: String = "")
 
     @Serializable data class BotPlaylistDto(
         val id: String, val code: String, @SerialName("owner_id") val ownerId: String,
@@ -32,7 +33,10 @@ object BotWebApi {
         val official: Boolean = false, @SerialName("owner_verified") val ownerVerified: Boolean = false,
         val count: Int = 0, val source: String = "discord",
     ) {
-        fun toPlaylist() = Playlist(id, ownerId, ownerName, name, true, coverUrl, bgUrl, official, ownerVerified, "discord", code)
+        fun toPlaylist(): Playlist {
+            val appId = if (source == "supabase") "webpanel:$code" else id
+            return Playlist(appId, ownerId, ownerName, name, true, coverUrl, bgUrl, official, ownerVerified, source, code)
+        }
     }
 
     @Serializable data class BotSongDto(
@@ -57,10 +61,23 @@ object BotWebApi {
         json.decodeFromString<PlaylistResponse>(get("/api/app/public-playlists")).playlists.map { it.toPlaylist() }
     }.getOrElse { android.util.Log.w("BotWebApi", "Public playlists unavailable: ${it.message}"); emptyList() }
 
-    suspend fun playlistSongs(code: String): List<BotSongDto> {
-        require(code.matches(Regex("[a-z0-9]{4,12}"))) { "Invalid playlist share code" }
-        return json.decodeFromString<PlaylistSongsResponse>(get("/api/app/playlist/$code")).songs
+    suspend fun playlistSongs(codeOrId: String): List<BotSongDto> {
+        val key = codeOrId.removePrefix("webpanel:").removePrefix("discord:")
+        require(key.matches(Regex("(?:[a-z0-9]{4,12}|[0-9a-fA-F-]{36})"))) { "Invalid public playlist ID" }
+        return json.decodeFromString<PlaylistSongsResponse>(get("/api/app/playlist/$key")).songs
     }
+
+    /** All Audius audio URLs are freshly resolved by the website backend, not by the Android client. */
+    suspend fun resolveStream(provider: String, trackId: String): String? {
+        require(provider in setOf("audius", "jamendo")) { "Unsupported provider" }
+        require(trackId.matches(Regex("[A-Za-z0-9_-]{1,100}"))) { "Invalid track ID" }
+        val url = (BASE + "/api/app/resolve").toHttpUrl().newBuilder()
+            .addQueryParameter("provider", provider).addQueryParameter("id", trackId).build()
+        val response = json.decodeFromString<ResolveResponse>(get(url.encodedPath + "?" + url.encodedQuery))
+        return response.url.takeIf { response.playable && it.startsWith("https://") }
+    }
+
+    suspend fun resolveAudius(trackId: String): String? = resolveStream("audius", trackId)
 
     suspend fun search(query: String): List<BotSongDto> {
         val url = (BASE + "/api/app/search").toHttpUrl().newBuilder().addQueryParameter("q", query.take(100)).build()
