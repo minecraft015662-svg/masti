@@ -25,7 +25,7 @@ checks = {
     "Audius response parsing tolerates null user and variable tag representations": "val user: AudiusUser? = null" in audius and "val tagsValue: JsonElement? = null" in audius and "is JsonArray -> value.mapNotNull" in audius,
     "malformed HTTP 200 data envelopes are rejected": "root[\"data\"] !is JsonArray" in audius and "did not contain a data array" in audius,
     "legacy saved tracks refresh the single-object rights response before playback": "AudiusTrackDetailResponse(val data: AudiusTrack?" in audius and "refreshTrackMetadata(track.id)" in audius,
-    "alternate retries use the centralized website resolver": "BotWebApi.resolveAudius(track.id)" in audius,
+    "alternate retries use the centralized website resolver": "BotWebApi.resolveStream(track.providerId, track.id)" in audius,
     "iTunes metadata-only provider restored": "object ITunesMetadataProvider : MetadataProvider" in hybrid,
     "iTunes preview URLs never modelled": "previewUrl" not in hybrid and "previewURL" not in hybrid,
     "provider manager parallelizes independent providers": "metadataProviders.map { provider -> async" in hybrid and "audioProviders.map { provider -> async" in hybrid,

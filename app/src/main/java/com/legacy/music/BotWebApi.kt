@@ -13,14 +13,26 @@ import java.util.concurrent.TimeUnit
 
 /** Public, read-only bridge to the existing NOVA Discord website. */
 object BotWebApi {
-    private const val BASE = "https://music.sarthak.bond"
+    private val BASE = Config.WEBPANEL_URL.trimEnd('/')
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(20, TimeUnit.SECONDS).build()
 
     @Serializable private data class PlaylistResponse(val playlists: List<BotPlaylistDto> = emptyList())
-    @Serializable private data class PlaylistSongsResponse(val songs: List<BotSongDto> = emptyList())
+    @Serializable private data class PlaylistSongsResponse(val playlist: BotPlaylistInfo? = null, val songs: List<BotSongDto> = emptyList())
+    @Serializable data class MatchResponse(
+        val playable: Boolean = false, val url: String = "", val provider: String = "", val id: String = "",
+        val title: String = "", val artist: String = "", val image: String = "", val duration: Int = 0,
+    )
+
+    /** Fresh playlist info (name, cover, banner) sent together with the songs. */
+    @Serializable data class BotPlaylistInfo(
+        val id: String = "", val name: String = "",
+        @SerialName("cover_url") val coverUrl: String = "", @SerialName("bg_url") val bgUrl: String = "",
+        val official: Boolean = false, @SerialName("owner_verified") val ownerVerified: Boolean = false,
+        @SerialName("owner_name") val ownerName: String = "",
+    )
     @Serializable private data class SearchResponse(val results: List<BotSongDto> = emptyList())
     @Serializable private data class ResolveResponse(val playable: Boolean = false, val url: String = "", val error: String = "")
 
@@ -43,6 +55,7 @@ object BotWebApi {
         val id: String = "", val title: String = "Unknown song", val author: String = "",
         val art: String = "", val uri: String = "", val duration: Int = 0,
         val artist: String = "", val image: String = "",
+        @SerialName("track_id") val trackId: String = "", val provider: String = "", val playable: Boolean = false,
     ) {
         val displayArtist: String get() = author.ifBlank { artist }
         val displayArt: String get() = art.ifBlank { image }
@@ -61,11 +74,24 @@ object BotWebApi {
         json.decodeFromString<PlaylistResponse>(get("/api/app/public-playlists")).playlists.map { it.toPlaylist() }
     }.getOrElse { android.util.Log.w("BotWebApi", "Public playlists unavailable: ${it.message}"); emptyList() }
 
-    suspend fun playlistSongs(codeOrId: String): List<BotSongDto> {
+    /** Playlist info (cover/banner) + songs in one request. */
+    suspend fun playlistDetail(codeOrId: String): Pair<BotPlaylistInfo?, List<BotSongDto>> {
         val key = codeOrId.removePrefix("webpanel:").removePrefix("discord:")
-        require(key.matches(Regex("(?:[a-z0-9]{4,12}|[0-9a-fA-F-]{36})"))) { "Invalid public playlist ID" }
-        return json.decodeFromString<PlaylistSongsResponse>(get("/api/app/playlist/$key")).songs
+        require(key.matches(Regex("(?:[a-zA-Z0-9]{4,12}|[0-9a-fA-F-]{36})"))) { "Invalid public playlist ID" }
+        val r = json.decodeFromString<PlaylistSongsResponse>(get("/api/app/playlist/$key"))
+        return r.playlist to r.songs
     }
+
+    suspend fun playlistSongs(codeOrId: String): List<BotSongDto> = playlistDetail(codeOrId).second
+
+    /** Asks the webpanel for a licensed, streamable copy of a song (Audius / Jamendo). Null = none available. */
+    suspend fun match(title: String, artist: String, durationSec: Int): MatchResponse? = runCatching {
+        val url = (BASE + "/api/app/match").toHttpUrl().newBuilder()
+            .addQueryParameter("title", title.take(120)).addQueryParameter("artist", artist.take(120))
+            .addQueryParameter("duration", durationSec.coerceAtLeast(0).toString()).build()
+        json.decodeFromString<MatchResponse>(get(url.encodedPath + "?" + url.encodedQuery))
+            .takeIf { it.playable && it.id.isNotBlank() && it.provider in setOf("audius", "jamendo") }
+    }.getOrNull()
 
     /** All Audius audio URLs are freshly resolved by the website backend, not by the Android client. */
     suspend fun resolveStream(provider: String, trackId: String): String? {

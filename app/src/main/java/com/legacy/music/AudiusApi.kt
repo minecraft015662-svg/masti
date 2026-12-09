@@ -227,8 +227,8 @@ object AudiusApi {
 
     /** Retry through the same centralized webpanel resolver used for initial ExoPlayer playback. */
     suspend fun resolveAlternativeStream(track: Track, failedUrl: String): String? = withContext(Dispatchers.IO) {
-        if (track.providerId != "audius") return@withContext null
-        val fresh = runCatching { BotWebApi.resolveAudius(track.id) }.getOrNull()
+        if (track.providerId !in setOf("audius", "jamendo")) return@withContext null
+        val fresh = runCatching { BotWebApi.resolveStream(track.providerId, track.id) }.getOrNull()
         fresh?.takeIf { it != failedUrl }
     }
 

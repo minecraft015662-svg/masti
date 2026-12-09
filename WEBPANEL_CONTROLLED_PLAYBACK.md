@@ -44,3 +44,12 @@ Restart the bot after replacing `webpanel.py`.
 ## Playback limitations
 
 The backend can only resolve tracks that the provider exposes for authorized streaming. It does not bypass subscription walls, DRM, creator restrictions, gated tracks, or copyright controls. A missing authorized source remains unavailable.
+
+## Update: everything driven by webpanel.py (playlists, banners, playback)
+
+- `Config.WEBPANEL_URL` is the single place for your webpanel domain.
+- `GET /api/app/playlist/{code-or-uuid}` now also returns `playlist` (name, cover_url, bg_url, official...) with absolute image URLs, and every song has `provider` / `track_id` / `playable`.
+- Public app (Supabase) playlists: songs keep their real Audius/Jamendo ids, so tapping Play resolves a fresh stream through `/api/app/resolve` (this was the bug: they were wrongly treated as metadata-only).
+- Discord playlists: new `GET /api/app/match?title=&artist=&duration=` finds a licensed Audius/Jamendo copy and returns a fresh stream. The app uses it for single taps and for "Play / Shuffle" (first song starts fast, the rest is queued in the background).
+- PlaylistScreen refreshes cover + banner from the webpanel every time it is opened.
+- Songs that only exist on YouTube / Spotify / SoundCloud and have no licensed copy on Audius/Jamendo cannot be streamed in the app (the webpanel does not extract audio from those services).

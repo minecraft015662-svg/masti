@@ -837,7 +837,20 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
     val ctx = LocalContext.current
     LaunchedEffect(p.id, version) {
         loading = true
-        tracks = vm.playlistTracks(p.id)
+        if (p.id.startsWith("webpanel:") || p.id.startsWith("discord:")) {
+            // Webpanel playlists: always show the latest cover / banner / name sent by the website.
+            val loaded = runCatching { vm.webPlaylist(p.id) }.getOrNull()
+            if (loaded != null) {
+                loaded.first?.let { info ->
+                    p = p.copy(
+                        name = info.name.ifBlank { p.name },
+                        coverUrl = info.coverUrl.ifBlank { p.coverUrl },
+                        bgUrl = info.bgUrl.ifBlank { p.bgUrl },
+                    )
+                }
+                tracks = loaded.second
+            } else tracks = vm.playlistTracks(p.id)
+        } else tracks = vm.playlistTracks(p.id)
         loading = false
     }
     val hasBg = p.bgUrl.isNotBlank()
@@ -900,7 +913,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                             PillButton("Share", Icons.Default.Share) {
                                 val send = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, if (p.source == "discord") "https://music.sarthak.bond/p/${p.shareCode}" else "Listen to \"${p.name}\" by ${p.ownerName} on Nova Music (${tracks.size} songs)")
+                                    putExtra(Intent.EXTRA_TEXT, if (p.source == "discord") "${Config.WEBPANEL_URL.trimEnd('/')}/p/${p.shareCode}" else "Listen to \"${p.name}\" by ${p.ownerName} on Nova Music (${tracks.size} songs)")
                                 }
                                 ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }

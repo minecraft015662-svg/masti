@@ -28,6 +28,7 @@ import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
@@ -562,7 +563,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val index = c.currentMediaItemIndex
                     val current = queue.getOrNull(index)
                     val offline = !online.value
-                    if (!offline && current != null && current.localAudio == null && current.providerId == "audius") {
+                    if (!offline && current != null && current.localAudio == null && current.providerId in setOf("audius", "jamendo")) {
                         val attempts = streamRetryCounts[current.id] ?: 0
                         if (attempts < 2) {
                             streamRetryCounts[current.id] = attempts + 1
@@ -577,7 +578,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 c.replaceMediaItem(index, repaired.toItem())
                                 c.seekTo(index, resumeAt)
                                 c.prepare(); c.play()
-                                toast("Reconnecting this track through another Audius stream node…")
+                                toast("Reconnecting this track through the webpanel…")
                                 return@launch
                             }
                         }
@@ -736,29 +737,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun play(list: List<Track>, index: Int) {
-        val c = controller ?: return toast("The player isn't ready yet. Try again in a moment.")
+        if (controller == null) return toast("The player isn't ready yet. Try again in a moment.")
         if (list.isEmpty()) return
+        viewModelScope.launch { startQueue(list, index) }
+    }
+
+    /** Verifies the selected song through the webpanel, then starts the queue. Returns true when playback started. */
+    private suspend fun startQueue(list: List<Track>, index: Int): Boolean {
+        val c = controller ?: run { toast("The player isn't ready yet. Try again in a moment."); return false }
+        if (list.isEmpty()) return false
         val selectedIndex = index.coerceIn(0, list.lastIndex)
         val generation = ++playRequestGeneration
         val requestedQueue = list.toList()
-        viewModelScope.launch {
-            val verified = verifiedTrackForPlayback(requestedQueue[selectedIndex])
-            if (generation != playRequestGeneration) return@launch
-            if (verified == null) {
-                toast("This track cannot be streamed right now. It may be restricted or unavailable.")
-                return@launch
-            }
-            val readyQueue = requestedQueue.toMutableList().also { it[selectedIndex] = verified }
-            if (generation != playRequestGeneration) return@launch
-            // Commit queue/player state only after the selected item has passed the stream check.
-            queue = readyQueue
-            queueList.value = readyQueue
-            streamRetryCounts.remove(verified.id)
-            autoIds.value = emptySet()
-            autoFor = null
-            c.setMediaItems(readyQueue.map { resolve(it).toItem() }, selectedIndex, 0L)
-            c.prepare(); c.play()
+        val verified = verifiedTrackForPlayback(requestedQueue[selectedIndex])
+        if (generation != playRequestGeneration) return false
+        if (verified == null) {
+            toast("This track cannot be streamed right now. It may be restricted or unavailable.")
+            return false
         }
+        val readyQueue = requestedQueue.toMutableList().also { it[selectedIndex] = verified }
+        // Commit queue/player state only after the selected item has passed the stream check.
+        queue = readyQueue
+        queueList.value = readyQueue
+        streamRetryCounts.remove(verified.id)
+        autoIds.value = emptySet()
+        autoFor = null
+        c.setMediaItems(readyQueue.map { resolve(it).toItem() }, selectedIndex, 0L)
+        c.prepare(); c.play()
+        return true
     }
 
     /**
@@ -771,35 +777,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (autoplay.value && online.value) play(listOf(t), 0) else play(list, index)
     }
 
-    /** Resolve a Discord website result to a matching, rights-checked Audius stream. The Discord URI itself is never sent to ExoPlayer. */
-    fun playWebsiteTrack(track: Track) = viewModelScope.launch {
-        val wanted = normalizeSongTitle(track.title)
-        if (wanted.isBlank()) return@launch toast("This website result has no usable title.")
-        val candidates = runCatching { AudiusApi.search(track.title.take(100)) }.getOrDefault(emptyList())
-        val match = candidates.firstOrNull { candidate ->
-            normalizeSongTitle(candidate.title) == wanted &&
-                (track.duration <= 0 || candidate.duration <= 0 || kotlin.math.abs(candidate.duration - track.duration) <= 45)
-        } ?: return@launch toast("No matching licensed full-length stream is available in the app for this song.")
-        val verified = verifiedTrackForPlayback(match)
-            ?: return@launch toast("The matching stream is restricted or unavailable for in-app playback.")
-        play(listOf(verified), 0)
+    /** Turns a webpanel result (Discord playlist / website search) into a streamable Track via /api/app/match. */
+    private suspend fun matchWebsiteTrack(row: Track): Track? {
+        if (row.providerId == "audius" || row.providerId == "jamendo") return row
+        val m = BotWebApi.match(row.title, row.artist, row.duration) ?: return null
+        return Track(
+            id = m.id, title = row.title.ifBlank { m.title }, artist = m.artist.ifBlank { row.artist },
+            image = row.image.ifBlank { m.image }, duration = if (m.duration > 0) m.duration else row.duration,
+            providerId = m.provider, playbackStatus = TrackPlaybackStatus.PLAYABLE.name,
+            attribution = if (m.provider == "jamendo") "Jamendo" else "Audius",
+            providerTermsUrl = if (m.provider == "jamendo") "https://www.jamendo.com/legal/terms-of-use" else "https://audius.co/terms-of-service",
+            versionLabel = "Streamed via NOVA webpanel",
+        )
     }
 
+    /** Tap on one song of a webpanel playlist / website result. */
+    fun playWebsiteTrack(track: Track) = viewModelScope.launch {
+        if (normalizeSongTitle(track.title).isBlank()) return@launch toast("This website result has no usable title.")
+        val matched = matchWebsiteTrack(track)
+            ?: return@launch toast("No licensed full-length stream is available for this song.")
+        startQueue(listOf(matched), 0)
+    }
+
+    /** Plays a whole webpanel playlist: first playable song starts quickly, the rest is added in the background. */
     fun playWebsitePlaylist(tracks: List<Track>, shuffle: Boolean = false) = viewModelScope.launch {
-        val source = if (shuffle) tracks.shuffled() else tracks
-        val resolved = mutableListOf<Track>()
-        for (row in source.take(30)) {
-            val wanted = normalizeSongTitle(row.title)
-            if (wanted.isBlank()) continue
-            val candidates = runCatching { AudiusApi.search(row.title.take(100)) }.getOrDefault(emptyList())
-            val match = candidates.firstOrNull { candidate ->
-                normalizeSongTitle(candidate.title) == wanted &&
-                    (row.duration <= 0 || candidate.duration <= 0 || kotlin.math.abs(candidate.duration - row.duration) <= 45)
+        val source = (if (shuffle) tracks.shuffled() else tracks).take(50)
+        if (source.isEmpty()) return@launch
+        var started = false
+        var generation = -1
+        val seen = mutableSetOf<String>()
+        for (batch in source.chunked(4)) {
+            if (started && generation != playRequestGeneration) return@launch   // user started something else
+            val found = kotlinx.coroutines.coroutineScope {
+                batch.map { row -> async { matchWebsiteTrack(row) } }.awaitAll()
+            }.filterNotNull().filter { seen.add(it.id) }
+            if (found.isEmpty()) continue
+            if (!started) {
+                started = startQueue(found, 0)
+                generation = playRequestGeneration
+            } else {
+                val c = controller ?: return@launch
+                for (t in found) {
+                    val v = verifiedTrackForPlayback(t) ?: continue
+                    if (generation != playRequestGeneration) return@launch
+                    c.addMediaItem(v.toItem()); queue = queue + v; queueList.value = queue
+                }
             }
-            if (match != null) resolved += match
         }
-        if (resolved.isEmpty()) return@launch toast("No songs in this Discord playlist have a matching in-app stream yet.")
-        play(resolved, 0)
+        if (!started) toast("No songs in this playlist have a licensed in-app stream yet.")
     }
 
     private fun normalizeSongTitle(value: String): String = value.lowercase(java.util.Locale.ROOT)
@@ -1060,16 +1085,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
     }
 
+    /** Webpanel playlist (Discord or public app playlist): fresh name / cover / banner + songs. */
+    suspend fun webPlaylist(id: String): Pair<BotWebApi.BotPlaylistInfo?, List<Track>> {
+        val (info, rows) = BotWebApi.playlistDetail(id)
+        val tracks = rows.map { row ->
+            val direct = row.provider == "audius" || row.provider == "jamendo"
+            Track(
+                id = if (direct && row.trackId.isNotBlank()) row.trackId else row.id,
+                title = row.title, artist = row.displayArtist, image = row.displayArt, audioUrl = "",
+                duration = row.duration,
+                // Public app playlists store real provider ids -> playable straight away via /api/app/resolve.
+                // Discord playlist songs only have a YouTube/Spotify-style link -> matched on tap via /api/app/match.
+                providerId = if (direct) row.provider else "discord-web-metadata",
+                playbackStatus = (if (direct) TrackPlaybackStatus.PLAYABLE else TrackPlaybackStatus.METADATA_ONLY).name,
+                versionLabel = if (direct) "Public playlist" else "Website playlist result",
+                attributionUrl = row.uri,
+            )
+        }.filterNot { it.isOldPreview() }
+        return info to tracks
+    }
+
     suspend fun playlistTracks(id: String): List<Track> = runCatching {
         if (id.startsWith("discord:") || id.startsWith("webpanel:")) {
-            BotWebApi.playlistSongs(id).map { row ->
-                Track(
-                    id = row.id, title = row.title, artist = row.displayArtist,
-                    image = row.displayArt, audioUrl = "", duration = row.duration,
-                    providerId = "discord-web-metadata", playbackStatus = TrackPlaybackStatus.METADATA_ONLY.name,
-                    versionLabel = "Website playlist result", attributionUrl = row.uri,
-                )
-            }
+            webPlaylist(id).second
         } else {
             Supa.client.from("playlist_tracks").select {
                 filter { eq("playlist_id", id) }

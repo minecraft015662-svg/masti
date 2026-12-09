@@ -49,7 +49,7 @@ checks = {
     "track-specific host is preserved": "streamUrl(node, id)" in audius and "toAppTrack(node)" in audius and "private var host:" not in audius,
     "playback refreshes provider rights metadata from the single-object track endpoint": "AudiusTrackDetailResponse(val data: AudiusTrack?" in audius and "refreshTrackMetadata(track.id)" in audius and '"$node/v1/tracks/$trackId"' in audius,
     "playback stream probe validates audio content and byte range": "isPlayableAudioResponse" in audius and 'header("Range", "bytes=0-0")' in audius and 'type.startsWith("audio/")' in audius,
-    "stream resolver retries through the central website API": "resolveAlternativeStream" in audius and "BotWebApi.resolveAudius(track.id)" in audius,
+    "stream resolver retries through the central website API": "resolveAlternativeStream" in audius and "BotWebApi.resolveStream(track.providerId, track.id)" in audius,
     "cancelled network calls propagate cancellation": "throw cancelled" in audius and "continuation.invokeOnCancellation { cancel() }" in audius,
     "stream rights check is not bypassed by legacy saved URL": "webpanel refreshes provider permissions" in vm and "StreamResolver.resolve(current)" in vm,
     "every queued non-downloaded track is paused and rights-checked at transition": "override fun onMediaItemTransition" in vm and "c.pause()" in vm and "verifiedTrackForPlayback(current)" in vm,
