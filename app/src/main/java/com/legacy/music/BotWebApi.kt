@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 /** Public, read-only bridge to the existing NOVA Discord website. */
 object BotWebApi {
-    private val BASE = Config.WEBPANEL_URL.trimEnd('/')
+    private val BASE = WebpanelConfig.URL.trimEnd('/')
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)

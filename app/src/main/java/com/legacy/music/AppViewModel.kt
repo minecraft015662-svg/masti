@@ -804,7 +804,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val source = (if (shuffle) tracks.shuffled() else tracks).take(50)
         if (source.isEmpty()) return@launch
         var started = false
-        var generation = -1
+        var generation = -1L
         val seen = mutableSetOf<String>()
         for (batch in source.chunked(4)) {
             if (started && generation != playRequestGeneration) return@launch   // user started something else
