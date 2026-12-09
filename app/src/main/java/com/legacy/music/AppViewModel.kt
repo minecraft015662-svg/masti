@@ -517,7 +517,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val index = c.currentMediaItemIndex
                 val itemId = mediaItem?.mediaId ?: return
                 val current = queue.getOrNull(index)?.takeIf { it.id == itemId } ?: return
-                if (current.localAudio != null || hasRecentStreamVerification(current)) return
+                if (current.localAudio != null || current.providerId == "youtube" || hasRecentStreamVerification(current)) return
                 if (pendingTransitionValidationId == itemId) return
 
                 val shouldResume = c.playWhenReady
@@ -713,6 +713,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun verifiedTrackForPlayback(track: Track): Track? {
         val current = resolve(track)
         if (current.localAudio != null) return current
+        if (current.providerId == "youtube") return current
         if (current.providerId !in setOf("audius", "jamendo")) return null
         // The webpanel refreshes provider permissions and resolves a fresh URL for every attempt.
         val url = StreamResolver.resolve(current) ?: return null
@@ -728,7 +729,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val img = localImage ?: image
         return MediaItem.Builder()
             .setMediaId(id)
-            .setUri(playUrl())
+            .setUri(if (providerId == "youtube" && localAudio == null) YtAudio.silenceUri(ctx, duration) else Uri.parse(playUrl()))
             .setMediaMetadata(
                 MediaMetadata.Builder().setTitle(title)
                     .setArtist(displayArtist())
@@ -780,6 +781,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Turns a webpanel result (Discord playlist / website search) into a streamable Track via /api/app/match. */
     private suspend fun matchWebsiteTrack(row: Track): Track? {
         if (row.providerId == "audius" || row.providerId == "jamendo") return row
+        // Same as the website: a song that comes from YouTube plays as audio only (the video is never shown).
+        YtAudio.videoId(row.attributionUrl)?.let { vid ->
+            return Track(
+                id = YtAudio.PREFIX + vid, title = row.title, artist = row.artist, image = row.image,
+                duration = row.duration, providerId = "youtube", playbackStatus = TrackPlaybackStatus.PLAYABLE.name,
+                attribution = "YouTube", attributionUrl = row.attributionUrl,
+                providerTermsUrl = "https://www.youtube.com/t/terms",
+                licenseNotice = "Plays through the YouTube player (audio only).", versionLabel = "YouTube audio",
+            )
+        }
         val m = BotWebApi.match(row.title, row.artist, row.duration) ?: return null
         return Track(
             id = m.id, title = row.title.ifBlank { m.title }, artist = m.artist.ifBlank { row.artist },

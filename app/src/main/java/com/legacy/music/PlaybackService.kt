@@ -26,6 +26,7 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var cache: SimpleCache? = null
     private var bassBoost: BassBoost? = null
+    private var ytBridge: YoutubeAudioBridge? = null
     private val prefs by lazy { getSharedPreferences("legacy", MODE_PRIVATE) }
     // Held in a field: SharedPreferences keeps only a weak reference to listeners
     private val bassListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "bass") applyBass() }
@@ -74,6 +75,8 @@ class PlaybackService : MediaSessionService() {
         bassBoost = runCatching { BassBoost(0, audioSession) }.getOrNull()
         applyBass()
         prefs.registerOnSharedPreferenceChangeListener(bassListener)
+        // Songs from YouTube play audio-only through a hidden YouTube player (same as the website)
+        ytBridge = YoutubeAudioBridge(this, player)
         session = MediaSession.Builder(this, player).build()
     }
 
@@ -86,6 +89,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        ytBridge?.release()
+        ytBridge = null
         session?.run { player.release(); release() }
         session = null
         prefs.unregisterOnSharedPreferenceChangeListener(bassListener)
