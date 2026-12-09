@@ -54,7 +54,7 @@ checks = {
     "stream rights check is not bypassed by legacy saved URL": "webpanel refreshes provider permissions" in vm and "StreamResolver.resolve(current)" in vm,
     "every queued non-downloaded track is paused and rights-checked at transition": "override fun onMediaItemTransition" in vm and "c.pause()" in vm and "verifiedTrackForPlayback(current)" in vm,
     "recent stream preflight cache avoids duplicate initial transition probes": "hasRecentStreamVerification(current)" in vm and "verifiedStreams[current.id] = VerifiedStream(url" in vm,
-    "autoplay and saved playlist items cannot start without transition validation": "pendingTransitionValidationId" in vm and "its stream is unavailable or restricted" in vm,
+    "failed transition preflight preserves queue instead of silently dropping item": "pendingTransitionValidationId" in vm and "Queue preserved; retry when the provider is available" in vm,
     "recent listening history updates only after verified playback starts": "p.isPlaying && currentTrackVerified" in vm and "noteRecent(it)" in vm,
     "Audius formal credited artists are displayed separately from uploader": "fun Track.displayArtist()" in models and "Text(t.displayArtist()" in ui,
     # UX / lifecycle / performance / existing systems

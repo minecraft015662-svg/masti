@@ -20,7 +20,7 @@ checks = {
     "creator license mapped and noncommercial restrictions rejected": 'val license: String? = null' in audius and 'noncommercial_license_not_approved' in hybrid,
     "download rights independent": "downloadAllowed = isDownloadable" in audius,
     "rights-gated stream preflight before play": "verifiedTrackForPlayback(requestedQueue[selectedIndex])" in vm and "StreamResolver.resolve(current)" in vm,
-    "alternate node retry in player": "AudiusApi.resolveAlternativeStream(current, failed)" in vm,
+    "centralized playback recovery manager is wired": "RecoveryManager.recover(" in vm and "AudiusApi.resolveAlternativeStream(current, failedUrl)" in vm,
     "provider extension contract": "interface MusicProvider" in provider,
     "Audius response parsing tolerates null user and variable tag representations": "val user: AudiusUser? = null" in audius and "val tagsValue: JsonElement? = null" in audius and "is JsonArray -> value.mapNotNull" in audius,
     "malformed HTTP 200 data envelopes are rejected": "root[\"data\"] !is JsonArray" in audius and "did not contain a data array" in audius,

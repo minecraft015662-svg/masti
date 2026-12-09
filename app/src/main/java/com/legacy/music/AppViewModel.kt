@@ -134,7 +134,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastId: String? = null
 
     private var controller: MediaController? = null
-    private val streamRetryCounts = mutableMapOf<String, Int>()
     private var recoveringPlayback = false
     private var playRequestGeneration = 0L
     private data class VerifiedStream(val url: String, val verifiedAtMs: Long)
@@ -517,7 +516,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val index = c.currentMediaItemIndex
                 val itemId = mediaItem?.mediaId ?: return
                 val current = queue.getOrNull(index)?.takeIf { it.id == itemId } ?: return
-                if (current.localAudio != null || current.providerId == "youtube" || hasRecentStreamVerification(current)) return
+                if (current.localAudio != null || hasRecentStreamVerification(current)) return
                 if (pendingTransitionValidationId == itemId) return
 
                 val shouldResume = c.playWhenReady
@@ -533,11 +532,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             c.currentMediaItemIndex != index || c.currentMediaItem?.mediaId != itemId) return@launch
 
                         if (verified == null) {
-                            toast("Skipping ${current.title}: its stream is unavailable or restricted.")
-                            val updated = queue.toMutableList().also { if (index in it.indices) it.removeAt(index) }
-                            queue = updated
-                            queueList.value = updated
-                            if (c.mediaItemCount > 1) c.removeMediaItem(index) else c.clearMediaItems()
+                            // Keep the queue and selected song intact; an unavailable preflight is
+                            // not permission to silently discard the user's requested item.
+                            c.pause()
+                            toast("${current.title} could not be verified for streaming. Queue preserved; retry when the provider is available.")
                             return@launch
                         }
 
@@ -555,53 +553,87 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // First retry this Audius track on another official node; only then advance the queue.
+                // A transient failure must not silently skip the user's selected song.
                 if (recoveringPlayback) return
                 recoveringPlayback = true
+                val generation = playRequestGeneration
                 viewModelScope.launch {
                     try {
-                    val index = c.currentMediaItemIndex
-                    val current = queue.getOrNull(index)
-                    val offline = !online.value
-                    if (!offline && current != null && current.localAudio == null && current.providerId in setOf("audius", "jamendo")) {
-                        val attempts = streamRetryCounts[current.id] ?: 0
-                        if (attempts < 2) {
-                            streamRetryCounts[current.id] = attempts + 1
-                            val failed = c.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
-                            val alternative = AudiusApi.resolveAlternativeStream(current, failed)
-                            if (alternative != null && index in queue.indices) {
-                                val repaired = current.copy(audioUrl = alternative, playbackStatus = TrackPlaybackStatus.PLAYABLE.name)
-                                verifiedStreams[current.id] = VerifiedStream(alternative, System.currentTimeMillis())
-                                queue = queue.toMutableList().also { it[index] = repaired }
-                                queueList.value = queue
-                                val resumeAt = c.currentPosition.coerceAtLeast(0L)
-                                c.replaceMediaItem(index, repaired.toItem())
-                                c.seekTo(index, resumeAt)
-                                c.prepare(); c.play()
-                                toast("Reconnecting this track through the webpanel…")
-                                return@launch
-                            }
+                        val index = c.currentMediaItemIndex
+                        val current = queue.getOrNull(index)
+                        val failedUrl = c.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                        val resumeAt = c.currentPosition.coerceAtLeast(0L)
+
+                        if (current == null) {
+                            toast("Playback stopped: the current queue item could not be identified.")
+                            return@launch
                         }
-                    }
-                    if (c.hasNextMediaItem()) {
-                        toast(if (offline) "No internet: skipping songs that aren't downloaded." else "This stream is unavailable here; trying the next queue item.")
-                        c.seekToNext(); c.prepare(); c.play()
-                    } else if (autoplay.value && !offline) {
-                        toast("Couldn't play that song, finding similar songs...")
-                        autoJob?.join()
-                        autoFor = null
-                        maybeAutoplay(c)
-                        autoJob?.join()
-                        if (c.hasNextMediaItem()) { c.seekToNext(); c.prepare(); c.play() }
-                    } else {
-                        toast(if (offline) "You are offline. Only downloaded songs can play." else "This track is unavailable or restricted by its creator.")
-                    }
+                        if (current.localAudio != null) {
+                            toast("Downloaded audio could not be read. Playback is paused; your queue was kept.")
+                            return@launch
+                        }
+                        if (!online.value) {
+                            toast("You're offline. Playback is paused and your queue is preserved. Reconnect and retry.")
+                            return@launch
+                        }
+                        if (current.providerId !in setOf("audius", "jamendo")) {
+                            toast("Playback failed (${error.errorCodeName}). Queue preserved; this provider cannot be auto-recovered.")
+                            return@launch
+                        }
+
+                        toast("Connection interrupted. Trying to recover ${current.title}…")
+                        val replacement = RecoveryManager.recover(
+                            track = current,
+                            failedUrl = failedUrl,
+                            isOnline = { online.value && generation == playRequestGeneration },
+                            refresh = { StreamResolver.resolve(current) },
+                            alternate = {
+                                if (current.providerId == "audius") AudiusApi.resolveAlternativeStream(current, failedUrl)
+                                else null
+                            },
+                        )
+
+                        if (generation != playRequestGeneration || index !in queue.indices ||
+                            c.currentMediaItem?.mediaId != current.id) return@launch
+
+                        if (replacement != null) {
+                            val repaired = current.copy(audioUrl = replacement, playbackStatus = TrackPlaybackStatus.PLAYABLE.name)
+                            verifiedStreams[current.id] = VerifiedStream(replacement, System.currentTimeMillis())
+                            queue = queue.toMutableList().also { it[index] = repaired }
+                            queueList.value = queue
+                            c.replaceMediaItem(index, repaired.toItem())
+                            c.seekTo(index, resumeAt)
+                            c.prepare()
+                            c.play()
+                            toast("Playback recovered. Resuming ${current.title}…")
+                        } else {
+                            c.pause()
+                            toast("Couldn't recover ${current.title}. Playback is paused and the queue is preserved; tap retry when ready.")
+                        }
                     } finally {
                         recoveringPlayback = false
                     }
                 }
             }
         })
+        if (c.mediaItemCount == 0) restorePlaybackCheckpoint(c)
+    }
+
+    private fun restorePlaybackCheckpoint(player: MediaController) {
+        val saved = prefs.getString("playback_queue", null) ?: return
+        val restored = runCatching { json.decodeFromString<List<Track>>(saved) }.getOrNull()
+            ?.filterNot { it.isOldPreview() }.orEmpty()
+        if (restored.isEmpty()) return
+        val index = prefs.getInt("playback_index", 0).coerceIn(0, restored.lastIndex)
+        val positionMs = prefs.getLong("playback_position", 0L).coerceAtLeast(0L)
+        val wasPlaying = prefs.getBoolean("playback_was_playing", false)
+        queue = restored
+        queueList.value = restored
+        player.setMediaItems(restored.map { resolve(it).toItem() }, index, positionMs)
+        player.prepare()
+        // Resume downloaded files automatically; online streams require a fresh provider URL check.
+        if (restored[index].localAudio != null && wasPlaying) player.play()
+        else if (restored[index].localAudio == null) toast("Your last queue was restored. Press play to reconnect to the current stream.")
     }
 
     private fun sync(p: Player) {
@@ -713,7 +745,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun verifiedTrackForPlayback(track: Track): Track? {
         val current = resolve(track)
         if (current.localAudio != null) return current
-        if (current.providerId == "youtube") return current
         if (current.providerId !in setOf("audius", "jamendo")) return null
         // The webpanel refreshes provider permissions and resolves a fresh URL for every attempt.
         val url = StreamResolver.resolve(current) ?: return null
@@ -729,7 +760,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val img = localImage ?: image
         return MediaItem.Builder()
             .setMediaId(id)
-            .setUri(if (providerId == "youtube" && localAudio == null) YtAudio.silenceUri(ctx, duration) else Uri.parse(playUrl()))
+            .setUri(playUrl())
             .setMediaMetadata(
                 MediaMetadata.Builder().setTitle(title)
                     .setArtist(displayArtist())
@@ -760,7 +791,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Commit queue/player state only after the selected item has passed the stream check.
         queue = readyQueue
         queueList.value = readyQueue
-        streamRetryCounts.remove(verified.id)
         autoIds.value = emptySet()
         autoFor = null
         c.setMediaItems(readyQueue.map { resolve(it).toItem() }, selectedIndex, 0L)
@@ -781,16 +811,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Turns a webpanel result (Discord playlist / website search) into a streamable Track via /api/app/match. */
     private suspend fun matchWebsiteTrack(row: Track): Track? {
         if (row.providerId == "audius" || row.providerId == "jamendo") return row
-        // Same as the website: a song that comes from YouTube plays as audio only (the video is never shown).
-        YtAudio.videoId(row.attributionUrl)?.let { vid ->
-            return Track(
-                id = YtAudio.PREFIX + vid, title = row.title, artist = row.artist, image = row.image,
-                duration = row.duration, providerId = "youtube", playbackStatus = TrackPlaybackStatus.PLAYABLE.name,
-                attribution = "YouTube", attributionUrl = row.attributionUrl,
-                providerTermsUrl = "https://www.youtube.com/t/terms",
-                licenseNotice = "Plays through the YouTube player (audio only).", versionLabel = "YouTube audio",
-            )
-        }
         val m = BotWebApi.match(row.title, row.artist, row.duration) ?: return null
         return Track(
             id = m.id, title = row.title.ifBlank { m.title }, artist = m.artist.ifBlank { row.artist },
@@ -848,6 +868,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         position.value = c.currentPosition.coerceAtLeast(0L)
         duration.value = c.duration.takeIf { it > 0 } ?: 0L
         queueIndex.value = c.currentMediaItemIndex
+        persistPlaybackCheckpoint(c)
+    }
+
+    private var lastCheckpointAt = 0L
+    private fun persistPlaybackCheckpoint(player: Player) {
+        val now = System.currentTimeMillis()
+        if (now - lastCheckpointAt < 2_000L) return
+        lastCheckpointAt = now
+        val snapshot = queue
+        if (snapshot.isEmpty() || player.currentMediaItemIndex !in snapshot.indices) return
+        runCatching {
+            prefs.edit()
+                .putString("playback_queue", json.encodeToString(snapshot))
+                .putInt("playback_index", player.currentMediaItemIndex)
+                .putLong("playback_position", player.currentPosition.coerceAtLeast(0L))
+                .putBoolean("playback_was_playing", player.playWhenReady)
+                .apply()
+        }.onFailure { android.util.Log.w("NovaPlayback", "Could not persist playback checkpoint", it) }
     }
 
     fun seekTo(ms: Long) { controller?.seekTo(ms) }
