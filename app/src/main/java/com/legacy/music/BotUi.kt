@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
-val DiscordBlue = Color(0xFF5865F2)
 
 /** Small coloured label such as "Discord". */
 @Composable

@@ -46,7 +46,7 @@ private data class BotPlaylistResp(val songs: List<BotSong> = emptyList())
 private data class BotSearchResp(val results: List<BotSong> = emptyList())
 
 /**
- * Read-only client for the bot's /api/app/* routes (see appbridge.py on the bot).
+ * Read-only client for the bot API app routes (see appbridge.py on the bot).
  * - public playlists of the bot, shown in the app with a "Discord" label
  * - the same song search the bot's web panel uses
  * The bot finds these songs on YouTube / SoundCloud / Spotify, so the app only LISTS them. To play one, the app
