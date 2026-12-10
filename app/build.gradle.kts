@@ -12,8 +12,8 @@ android {
         applicationId = "com.legacy.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.5"
+        versionCode = 5
+        versionName = "2.3"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {

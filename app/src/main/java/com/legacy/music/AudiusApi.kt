@@ -225,11 +225,26 @@ object AudiusApi {
             ?.startsWith("bytes ", ignoreCase = true) == true && length > 0L
     }
 
-    /** Retry through the same centralized webpanel resolver used for initial ExoPlayer playback. */
+    /** Resolve a new, verified stream URL for a failed queue item using independent Audius nodes. */
     suspend fun resolveAlternativeStream(track: Track, failedUrl: String): String? = withContext(Dispatchers.IO) {
-        if (track.providerId !in setOf("audius", "jamendo")) return@withContext null
-        val fresh = runCatching { BotWebApi.resolveStream(track.providerId, track.id) }.getOrNull()
-        fresh?.takeIf { it != failedUrl }
+        if (track.providerId != "audius" || !track.id.matches(Regex("[A-Za-z0-9_-]+"))) return@withContext null
+        // A retry is still a new playback attempt: re-check current creator permissions first.
+        val refreshed = refreshTrackMetadata(track.id) ?: return@withContext null
+        if (!TrackRightsVerifier.canAttemptAudius(refreshed)) return@withContext null
+        val client = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).build()
+        for (node in candidateHosts().take(3)) {
+            val candidate = streamUrl(node, track.id)
+            if (candidate == failedUrl) continue
+            try {
+                val request = Request.Builder().url(candidate).header("Range", "bytes=0-0").get().build()
+                client.newCall(request).awaitResponse().use { response ->
+                    if (isPlayableAudioResponse(response)) return@withContext response.request.url.toString()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { /* try the next official node */ }
+        }
+        null
     }
 
     /** Audius GET /tracks/{track_id} returns a single object under data (not a data array). */

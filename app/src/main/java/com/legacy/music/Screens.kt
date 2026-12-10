@@ -198,6 +198,7 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
     val tracks by vm.home.collectAsState()
     val loading by vm.homeLoading.collectAsState()
     val pubs by vm.publicPlaylists.collectAsState()
+    val discordLists by vm.discordPlaylists.collectAsState()
     val mine by vm.myPlaylists.collectAsState()
     val recent by vm.recent.collectAsState()
     val hits by vm.hits.collectAsState()
@@ -261,11 +262,11 @@ fun HomeScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit =
                 }
             }
         }
-        if (pubs.isNotEmpty()) {
+        if (pubs.isNotEmpty() || discordLists.isNotEmpty()) {
             item { SectionHeader("Top playlists", "Most played", {}, link = false) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(pubs) { i, p -> Box(Modifier.entrance(i)) { PlaylistCard(p) { open(Overlay.Pl(p)) } } }
+                    itemsIndexed(pubs + discordLists) { i, p -> Box(Modifier.entrance(i)) { PlaylistCard(p) { open(Overlay.Pl(p)) } } }
                 }
             }
         }
@@ -381,8 +382,6 @@ private fun AlbumTile(a: AlbumHit, selected: Boolean, modifier: Modifier = Modif
 @Composable
 fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit = {}) {
     val results by vm.results.collectAsState()
-    val discordRows by vm.discordSearchResults.collectAsState()
-    val mainstreamTracks by vm.mainstreamCatalogResults.collectAsState()
     val exactMatches by vm.exactMatchResults.collectAsState()
     val discoveryTracks by vm.discoveryResults.collectAsState()
     val providerErrors by vm.searchProviderErrors.collectAsState()
@@ -391,6 +390,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
     val albumSongs by vm.albumSongs.collectAsState()
     val searching by vm.searching.collectAsState()
     val missing by vm.missingSongs.collectAsState()
+    val botTracks by vm.botResults.collectAsState()
     val recent by vm.recent.collectAsState()
     val history by vm.searchHistory.collectAsState()
     val explore by vm.explore.collectAsState()
@@ -514,8 +514,8 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             }
         } else {
             // ----- Results: Artist, Album, Album songs, then every matching song (most played first) -----
-            val hasAny = results.isNotEmpty() || discordRows.isNotEmpty() || mainstreamTracks.isNotEmpty() || exactMatches.isNotEmpty() || discoveryTracks.isNotEmpty() ||
-                artistHits.isNotEmpty() || albums.isNotEmpty()
+            val hasAny = results.isNotEmpty() || exactMatches.isNotEmpty() || discoveryTracks.isNotEmpty() ||
+                artistHits.isNotEmpty() || albums.isNotEmpty() || botTracks.isNotEmpty()
             if (searching && !hasAny) items(5) { SkeletonRow() }
             if (!searching && !hasAny) item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -531,28 +531,6 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                     if (providerErrors.isNotEmpty()) {
                         Text("Provider diagnostics: ${providerErrors.entries.joinToString { "${it.key} (${it.value})" }}",
                             color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-                    }
-                }
-            }
-
-            if (discordRows.isNotEmpty()) {
-                item { SectionHeader("Discord website results", "${discordRows.size}", {}, link = false) }
-                item {
-                    Text(
-                        "Same search results as music.sarthak.bond. The app finds a matching authorized stream before playing; website URLs are not played directly.",
-                        color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
-                    )
-                }
-                itemsIndexed(discordRows) { i, t ->
-                    TrackRow(vm, t, Modifier.entrance(i)) { vm.playWebsiteTrack(t) }
-                }
-            }
-
-            if (mainstreamTracks.isNotEmpty()) {
-                item { SectionHeader("Mainstream Catalog · Metadata only", "${mainstreamTracks.size}", {}, link = false) }
-                itemsIndexed(mainstreamTracks) { i, t ->
-                    TrackRow(vm, t, Modifier.entrance(i)) {
-                        vm.message.tryEmit("This catalog row is metadata only; no authorized full-length stream is available.")
                     }
                 }
             }
@@ -615,6 +593,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                 Text("Some catalogs could not be reached: ${providerErrors.entries.joinToString { "${it.key} (${it.value})" }}",
                     color = Muted, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
+            if (botTracks.isNotEmpty()) {
+                item { SectionHeader("From the Discord bot", "${botTracks.size}", {}, link = false) }
+                itemsIndexed(botTracks) { i, t -> BotTrackRow(t, Modifier.entrance(i)) { vm.play(botTracks, i) } }
+            }
             if (exactMatches.isNotEmpty()) {
                 item { SectionHeader("Exact Match", "${exactMatches.size}", {}, link = false) }
                 itemsIndexed(exactMatches) { i, t -> TrackRow(vm, t, Modifier.entrance(i)) { vm.play(exactMatches, i) } }
@@ -653,10 +635,11 @@ private fun LibRow(brush: Brush, icon: ImageVector, title: String, sub: String, 
 fun PlaylistsHubScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
     val mine by vm.myPlaylists.collectAsState()
     val communityPlaylists by vm.publicPlaylists.collectAsState()
+    val discordLists by vm.discordPlaylists.collectAsState()
     val loading by vm.playlistsLoading.collectAsState()
     val liked by vm.liked.collectAsState()
     val profile by vm.profile.collectAsState()
-    LaunchedEffect(Unit) { vm.refreshPlaylists() }
+    LaunchedEffect(Unit) { vm.refreshPlaylists(); vm.refreshDiscord() }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { NovaBar() }
@@ -717,6 +700,10 @@ fun PlaylistsHubScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
         if (communityPlaylists.isNotEmpty()) {
             item { SectionHeader("Community playlists", "", {}) }
             itemsIndexed(communityPlaylists) { i, playlist -> Box(Modifier.entrance(i)) { PlaylistCard(playlist, width = 136) { open(Overlay.Pl(playlist)) } } }
+        }
+        if (discordLists.isNotEmpty()) {
+            item { SectionHeader("Discord playlists", "${discordLists.size}", {}, link = false) }
+            itemsIndexed(discordLists) { i, playlist -> Box(Modifier.entrance(i)) { PlaylistCard(playlist, width = 136) { open(Overlay.Pl(playlist)) } } }
         }
         item { MadeBy() }
     }
@@ -837,20 +824,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
     val ctx = LocalContext.current
     LaunchedEffect(p.id, version) {
         loading = true
-        if (p.id.startsWith("webpanel:") || p.id.startsWith("discord:")) {
-            // Webpanel playlists: always show the latest cover / banner / name sent by the website.
-            val loaded = runCatching { vm.webPlaylist(p.id) }.getOrNull()
-            if (loaded != null) {
-                loaded.first?.let { info ->
-                    p = p.copy(
-                        name = info.name.ifBlank { p.name },
-                        coverUrl = info.coverUrl.ifBlank { p.coverUrl },
-                        bgUrl = info.bgUrl.ifBlank { p.bgUrl },
-                    )
-                }
-                tracks = loaded.second
-            } else tracks = vm.playlistTracks(p.id)
-        } else tracks = vm.playlistTracks(p.id)
+        tracks = vm.playlistTracks(p.id)
         loading = false
     }
     val hasBg = p.bgUrl.isNotBlank()
@@ -890,7 +864,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                                         Alignment.Center,
                                     ) { Text(p.ownerName.take(1).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (p.source == "discord") "Discord • ${p.ownerName}" else p.ownerName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    Text(p.ownerName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                     if (p.ownerVerified) {
                                         Spacer(Modifier.width(4.dp))
                                         Icon(Icons.Default.Verified, null, tint = GoldTick, modifier = Modifier.size(14.dp))
@@ -898,14 +872,15 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                                 }
                                 Text("@${p.ownerName} • ${if (p.isPublic) "Public" else "Private"}", color = Muted, fontSize = 12.sp)
                                 Text("${tracks.size} songs", color = Muted, fontSize = 12.sp)
+                                if (p.isDiscord) SourcePill("Discord", Modifier.padding(top = 6.dp))
                             }
                         }
                         Row(Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GradientPill("Play", Icons.Default.PlayArrow, enabled = tracks.isNotEmpty()) {
-                                if (p.source == "discord") vm.playWebsitePlaylist(tracks) else vm.play(tracks, 0)
+                                if (p.isDiscord) vm.playDiscordList(tracks, false) else vm.play(tracks, 0)
                             }
                             PillButton("Shuffle", Icons.Default.Shuffle, enabled = tracks.isNotEmpty()) {
-                                if (p.source == "discord") vm.playWebsitePlaylist(tracks, shuffle = true) else vm.shufflePlay(tracks)
+                                if (p.isDiscord) vm.playDiscordList(tracks, true) else vm.shufflePlay(tracks)
                             }
                             if (mine) PillButton("Edit", Icons.Default.Edit) { edit = true }
                         }
@@ -913,11 +888,11 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                             PillButton("Share", Icons.Default.Share) {
                                 val send = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, if (p.source == "discord") "${WebpanelConfig.URL.trimEnd('/')}/p/${p.shareCode}" else "Listen to \"${p.name}\" by ${p.ownerName} on Nova Music (${tracks.size} songs)")
+                                    putExtra(Intent.EXTRA_TEXT, "Listen to \"${p.name}\" by ${p.ownerName} on Nova Music (${tracks.size} songs)")
                                 }
                                 ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }
-                            if (p.source != "discord") PillButton("Download", Icons.Default.Download) { vm.downloadAll(tracks) }
+                            if (!p.isDiscord) PillButton("Download", Icons.Default.Download) { vm.downloadAll(tracks) }
                         }
                     }
                 }
@@ -933,10 +908,14 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                 )
             }
             else -> itemsIndexed(tracks) { i, t ->
-                TrackRow(
-                    vm, t, Modifier.entrance(i),
-                    onRemove = if (mine) ({ vm.removeFromPlaylist(p.id, t.id) }) else null,
-                ) { if (p.source == "discord") vm.playWebsiteTrack(t) else vm.play(tracks, i) }
+                if (p.isDiscord) {
+                    BotTrackRow(t, Modifier.entrance(i)) { vm.play(tracks, i) }
+                } else {
+                    TrackRow(
+                        vm, t, Modifier.entrance(i),
+                        onRemove = if (mine) ({ vm.removeFromPlaylist(p.id, t.id) }) else null,
+                    ) { vm.play(tracks, i) }
+                }
             }
         }
     }

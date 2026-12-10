@@ -665,13 +665,19 @@ fun PlaylistCard(p: Playlist, width: Int = 104, onClick: () -> Unit) {
             ) { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
             // tick, top-right of the cover
             Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { Tick(p, 22) }
+            // playlists that come from the Discord bot are labelled
+            if (p.isDiscord) SourcePill("Discord", Modifier.align(Alignment.TopStart).padding(5.dp))
         }
         Text(
             p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp,
             modifier = Modifier.padding(top = 6.dp),
         )
         Text(
-            if (p.official) "Official playlist" else if (p.source == "discord") "Discord • by ${p.ownerName}" else "by ${p.ownerName}",
+            when {
+                p.official -> "Official playlist"
+                p.isDiscord -> "Discord · by ${p.ownerName}"
+                else -> "by ${p.ownerName}"
+            },
             color = if (p.official) GoldTick else Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -726,11 +732,9 @@ fun TrackRow(
             IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, "More options") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { Text(if (isLiked) "Unlike" else "Like") }, onClick = { menu = false; vm.toggleLike(t) })
-                if (t.providerId !in setOf("discord-web-metadata", "itunes-metadata")) {
-                    DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; vm.playNext(t) })
-                    DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; vm.addToQueue(t) })
-                    DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
-                }
+                DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; vm.playNext(t) })
+                DropdownMenuItem(text = { Text("Add to queue") }, onClick = { menu = false; vm.addToQueue(t) })
+                DropdownMenuItem(text = { Text("Add to playlist") }, onClick = { menu = false; pick = true })
                 DropdownMenuItem(
                     text = { Text(if (t.providerId == "audius") {
                         if (t.artist in following) "Unfollow creator ${t.artist}" else "Follow creator ${t.artist}"
@@ -745,7 +749,7 @@ fun TrackRow(
                     }
                     ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 })
-                if (t.providerId !in setOf("discord-web-metadata", "itunes-metadata")) DropdownMenuItem(
+                DropdownMenuItem(
                     text = { Text(if (isDl) "Remove download" else if (vm.isPremium) "Download" else "Download (Premium)") },
                     onClick = { menu = false; if (isDl) vm.removeDownload(t) else vm.download(t) },
                 )

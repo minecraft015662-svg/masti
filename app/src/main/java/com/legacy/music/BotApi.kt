@@ -1,0 +1,119 @@
+package com.legacy.music
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/** id prefix of a Playlist that really comes from the Discord bot (it is never stored in Supabase). */
+const val DISCORD_ID_PREFIX = "discord:"
+const val DISCORD_OWNER = "discord"
+
+val Playlist.isDiscord: Boolean get() = ownerId == DISCORD_OWNER
+val Track.isDiscordTrack: Boolean get() = providerId == BotApi.SOURCE_ID
+
+@Serializable
+data class BotSong(
+    val title: String = "",
+    val artist: String = "",
+    val art: String = "",
+    val dur: Int = 0,
+    val src: String = "",
+)
+
+@Serializable
+data class BotPlaylistCard(
+    val code: String = "",
+    val name: String = "",
+    val by: String = "",
+    val count: Int = 0,
+    val cover: String = "",
+    val plays: Int = 0,
+    val desc: String = "",
+)
+
+@Serializable
+private data class BotPlaylistsResp(val playlists: List<BotPlaylistCard> = emptyList())
+
+@Serializable
+private data class BotPlaylistResp(val songs: List<BotSong> = emptyList())
+
+@Serializable
+private data class BotSearchResp(val results: List<BotSong> = emptyList())
+
+/**
+ * Read-only client for the bot's /api/app/* routes (see appbridge.py on the bot).
+ * - public playlists of the bot, shown in the app with a "Discord" label
+ * - the same song search the bot's web panel uses
+ * The bot finds these songs on YouTube / SoundCloud / Spotify, so the app only LISTS them. To play one, the app
+ * looks for a licensed copy in its own catalogs (Audius, Jamendo) - see AppViewModel.findLicensedCopy().
+ */
+object BotApi {
+    const val SOURCE_ID = "discord-bot"
+
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .callTimeout(40, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
+    /** The bot blocks requests whose User-Agent looks like a scraper (okhttp, curl...), so we send our own. */
+    private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
+        if (!BotConfig.enabled) return@withContext null
+        runCatching {
+            val builder = Request.Builder()
+                .url(BotConfig.BASE_URL.trimEnd('/') + path)
+                .header("User-Agent", "NovaMusicApp/1.0 (Android)")
+            if (BotConfig.API_KEY.isNotBlank()) builder.header("X-Nova-Key", BotConfig.API_KEY)
+            http.newCall(builder.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull()
+    }
+
+    private fun BotPlaylistCard.toPlaylist() = Playlist(
+        id = DISCORD_ID_PREFIX + code,
+        ownerId = DISCORD_OWNER,
+        ownerName = by.ifBlank { "Discord user" },
+        name = name.ifBlank { "Playlist" },
+        isPublic = true,
+        coverUrl = cover,
+    )
+
+    private fun BotSong.toTrack() = Track(
+        id = "discord_" + Integer.toHexString((title.lowercase() + "|" + artist.lowercase()).hashCode()),
+        title = title.ifBlank { "Unknown" },
+        artist = artist,
+        image = art,
+        duration = dur,
+        providerId = SOURCE_ID,
+        attribution = "Discord bot" + if (src.isNotBlank()) " · $src" else "",
+        licenseNotice = "Listed from the Discord bot. The app plays a licensed copy when one exists.",
+        playbackStatus = TrackPlaybackStatus.METADATA_ONLY.name,
+        audioUrl = "",
+        downloadUrl = "",
+    )
+
+    suspend fun playlists(): List<Playlist> {
+        val body = get("/api/app/playlists") ?: return emptyList()
+        val resp = runCatching { json.decodeFromString(BotPlaylistsResp.serializer(), body) }.getOrNull() ?: return emptyList()
+        return resp.playlists.filter { it.code.isNotBlank() && it.count > 0 }.map { it.toPlaylist() }
+    }
+
+    suspend fun playlistTracks(code: String): List<Track> {
+        val body = get("/api/app/playlist/" + URLEncoder.encode(code, "UTF-8")) ?: return emptyList()
+        val resp = runCatching { json.decodeFromString(BotPlaylistResp.serializer(), body) }.getOrNull() ?: return emptyList()
+        return resp.songs.filter { it.title.isNotBlank() }.map { it.toTrack() }
+    }
+
+    /** Same results, same order as the web panel's search box. */
+    suspend fun search(query: String): List<Track> {
+        val body = get("/api/app/search?q=" + URLEncoder.encode(query.trim().take(100), "UTF-8")) ?: return emptyList()
+        val resp = runCatching { json.decodeFromString(BotSearchResp.serializer(), body) }.getOrNull() ?: return emptyList()
+        return resp.results.filter { it.title.isNotBlank() }.map { it.toTrack() }.distinctBy { it.id }
+    }
+}

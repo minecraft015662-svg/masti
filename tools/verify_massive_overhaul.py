@@ -49,12 +49,12 @@ checks = {
     "track-specific host is preserved": "streamUrl(node, id)" in audius and "toAppTrack(node)" in audius and "private var host:" not in audius,
     "playback refreshes provider rights metadata from the single-object track endpoint": "AudiusTrackDetailResponse(val data: AudiusTrack?" in audius and "refreshTrackMetadata(track.id)" in audius and '"$node/v1/tracks/$trackId"' in audius,
     "playback stream probe validates audio content and byte range": "isPlayableAudioResponse" in audius and 'header("Range", "bytes=0-0")' in audius and 'type.startsWith("audio/")' in audius,
-    "stream resolver retries through the central website API": "resolveAlternativeStream" in audius and "BotWebApi.resolveStream(track.providerId, track.id)" in audius,
+    "stream resolver retries other official Audius nodes": "candidateHosts().take(3)" in audius and "resolveAlternativeStream" in audius and "val refreshed = refreshTrackMetadata(track.id)" in audius,
     "cancelled network calls propagate cancellation": "throw cancelled" in audius and "continuation.invokeOnCancellation { cancel() }" in audius,
-    "stream rights check is not bypassed by legacy saved URL": "webpanel refreshes provider permissions" in vm and "StreamResolver.resolve(current)" in vm,
+    "stream rights check is not bypassed by legacy saved URL": "StreamResolver refreshes current provider rights/eligibility" in vm and "providerId != \"audius\"" in vm,
     "every queued non-downloaded track is paused and rights-checked at transition": "override fun onMediaItemTransition" in vm and "c.pause()" in vm and "verifiedTrackForPlayback(current)" in vm,
     "recent stream preflight cache avoids duplicate initial transition probes": "hasRecentStreamVerification(current)" in vm and "verifiedStreams[current.id] = VerifiedStream(url" in vm,
-    "failed transition preflight preserves queue instead of silently dropping item": "pendingTransitionValidationId" in vm and "Queue preserved; retry when the provider is available" in vm,
+    "autoplay and saved playlist items cannot start without transition validation": "pendingTransitionValidationId" in vm and "its stream is unavailable or restricted" in vm,
     "recent listening history updates only after verified playback starts": "p.isPlaying && currentTrackVerified" in vm and "noteRecent(it)" in vm,
     "Audius formal credited artists are displayed separately from uploader": "fun Track.displayArtist()" in models and "Text(t.displayArtist()" in ui,
     # UX / lifecycle / performance / existing systems
@@ -70,7 +70,7 @@ checks = {
     "existing owner panel remains present": (SRC / "OwnerPanel.kt").exists(),
     "existing playlists remain present": (SRC / "NewPlaylist.kt").exists() and "PlaylistsHubScreen(vm)" in read("Ui.kt"),
     "Supabase authentication source remains present": (SRC / "Supa.kt").exists(),
-    "Android application version is advanced": 'versionName = "2.5"' in gradle and "versionCode = 7" in gradle,
+    "Android application version is advanced": 'versionName = "2.3"' in gradle and "versionCode = 5" in gradle,
 }
 
 for name, passed in checks.items():

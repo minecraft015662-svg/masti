@@ -97,9 +97,6 @@ data class Playlist(
     val official: Boolean = false,
     // Blue tick: public playlist of the owner (set automatically by the server)
     @SerialName("owner_verified") val ownerVerified: Boolean = false,
-    /** Origin marker for public Discord playlists mirrored from the NOVA website. */
-    val source: String = "supabase",
-    @SerialName("share_code") val shareCode: String = "",
 )
 
 @Serializable

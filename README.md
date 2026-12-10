@@ -63,16 +63,9 @@
 
 Made by Sarthak34
 
-## Website-controlled streaming and playlists (2.5 integration patch)
+## Audius streaming repair
 
-- The Android app uses the NOVA website `webpanel.py` as its public playlist and online playback-resolution backend.
-- Public Discord and Supabase playlists are returned from `/api/app/public-playlists`; playlist songs are returned from `/api/app/playlist/<share-code-or-uuid>`.
-- Playlist cover and banner URLs are supplied by the website API and used by the existing Compose artwork/banner UI.
-- Audius and Jamendo online audio URLs are freshly resolved through `/api/app/resolve`; the Android player does not rely on stale saved online URLs.
-- The bot host must run the updated `webpanel.py`; `BotWebApi.BASE` in `BotWebApi.kt` must match the live website domain.
-- Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and (if using Jamendo) `JAMENDO_CLIENT_ID` on the bot host. Never use a service-role key in this public read-only API.
-
-See [STREAMING_REPAIR_NOTES.md](STREAMING_REPAIR_NOTES.md) for provider eligibility rules and device smoke tests. Restricted or unavailable recordings remain unavailable; the backend does not bypass rights controls.
+See [STREAMING_REPAIR_NOTES.md](STREAMING_REPAIR_NOTES.md) for the provider eligibility rules, retry behavior, build limitations, and device smoke-test checklist.
 
 ## Version 2.3 — search, playback and performance hardening
 
