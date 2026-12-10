@@ -47,7 +47,21 @@ object BotWebApi {
     ) {
         fun toPlaylist(): Playlist {
             val appId = if (source == "supabase") "webpanel:$code" else id
-            return Playlist(appId, ownerId, ownerName, name, true, coverUrl, bgUrl, official, ownerVerified, source, code)
+
+            // Keep this call aligned with the current Playlist constructor.
+            // The model accepts 9 arguments; source and code are represented
+            // through appId above rather than additional constructor arguments.
+            return Playlist(
+                id = appId,
+                ownerId = ownerId,
+                ownerName = ownerName,
+                name = name,
+                isPublic = isPublic,
+                coverUrl = coverUrl,
+                bgUrl = bgUrl,
+                official = official,
+                ownerVerified = ownerVerified,
+            )
         }
     }
 
