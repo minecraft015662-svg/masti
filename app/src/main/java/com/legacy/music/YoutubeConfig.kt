@@ -5,6 +5,6 @@ package com.legacy.music
  * which would delete this key.
  * YouTube Data API v3 key: used ONLY to read song names/artists for the search. No video or audio is played.
  */
-object YouTubeConfig {
+object YoutubeConfig {
     const val API_KEY = "AIzaSyCNaa26MJEfqZDIoup_M60_Mvv1whKAaRY"
 }
