@@ -172,20 +172,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.getString("profile", null)?.let {
             profile.value = runCatching { json.decodeFromString<Profile>(it) }.getOrNull()
         }
-        viewModelScope.launch {
-            Supa.client.auth.sessionStatus.collect { s ->
-                when (s) {
-                    is SessionStatus.Authenticated -> { authState.value = AuthState.In; refreshAll() }
-                    is SessionStatus.NotAuthenticated -> {
-                        profile.value = null
-                        myPlaylists.value = emptyList()
-                        prefs.edit().remove("profile").apply()
-                        authState.value = AuthState.LoggedOut
-                    }
-                    else -> if (profile.value != null) authState.value = AuthState.In
-                }
-            }
-        }
+        BotApi.token = prefs.getString("panel_token", "")!!
+        if (BotApi.token.isBlank()) authState.value = AuthState.LoggedOut
+        else { authState.value = AuthState.In; viewModelScope.launch { kotlinx.coroutines.yield(); refreshAll() } }
     }
 
     // ---------- Network ----------
@@ -262,13 +251,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- Auth ----------
-    fun loginDiscord() = viewModelScope.launch {
-        runCatching { Supa.client.auth.signInWith(Discord) }
-            .onFailure { toast("Login failed: ${it.message}") }
+    /** Videos shown in the visible YouTube player (empty = closed). */
+    val ytOpen = kotlinx.coroutines.flow.MutableStateFlow<List<YtVideo>>(emptyList())
+
+    private fun b64(b: ByteArray) = android.util.Base64.encodeToString(b, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+
+    fun loginDiscord() {
+        val verifier = b64(ByteArray(32).also { java.security.SecureRandom().nextBytes(it) })
+        prefs.edit().putString("pkce", verifier).apply()
+        val challenge = b64(java.security.MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
+        runCatching {
+            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(BotConfig.BASE_URL + "/api/app/login?c=" + challenge))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { toast("No browser found for login.") }
+    }
+
+    fun handleLink(uri: Uri?) {
+        if (uri?.scheme != "legacymusic" || uri.host != "panel") return
+        val code = uri.getQueryParameter("code") ?: return
+        val verifier = prefs.getString("pkce", null) ?: return
+        viewModelScope.launch {
+            val token = BotApi.exchange(code, verifier) ?: return@launch toast("Login failed. Please try again.")
+            BotApi.token = token
+            prefs.edit().putString("panel_token", token).remove("pkce").apply()
+            authState.value = AuthState.In
+            refreshAll()
+        }
     }
 
     fun logout() = viewModelScope.launch {
-        runCatching { Supa.client.auth.signOut() }
+        BotApi.token = ""
+        prefs.edit().remove("panel_token").remove("profile").remove("my_playlists").apply()
+        profile.value = null
+        myPlaylists.value = emptyList()
         downloads.clearAll()
         controller?.stop()
         authState.value = AuthState.LoggedOut
@@ -285,60 +300,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun currentUserId(): String? = Supa.client.auth.currentUserOrNull()?.id ?: profile.value?.id
-
-    /** Asks the server to create the profile row if it is missing (see supabase/full_setup.sql). */
-    private suspend fun ensureProfileRow() {
-        runCatching { Supa.client.postgrest.rpc("ensure_profile") }
-    }
-
-    private fun fallbackProfile(user: UserInfo): Profile {
-        val md = user.userMetadata
-        fun s(k: String): String? = (md?.get(k) as? JsonPrimitive)?.contentOrNull
-        return Profile(
-            id = user.id,
-            discordName = s("full_name") ?: s("name") ?: "User",
-            avatarUrl = s("avatar_url"),
-            discordId = s("provider_id") ?: s("sub"),
-            // Only for showing the Owner panel: the database still checks every owner action.
-            role = if ((s("provider_id") ?: s("sub")) == OWNER_DISCORD_ID) "owner" else "user",
-        )
-    }
+    private fun currentUserId(): String? = profile.value?.id
 
     private suspend fun loadProfile() {
-        val user = Supa.client.auth.currentUserOrNull() ?: return
-        val uid = user.id
-
-        suspend fun fetch(): Result<Profile?> = runCatching {
-            Supa.client.from("profiles").select { filter { eq("id", uid) } }.decodeSingleOrNull<Profile>()
-        }
-
-        var r = fetch()
-        if (r.getOrNull() == null) {
-            // Missing profile row (user logged in before the SQL was set up): create it and retry
-            ensureProfileRow()
-            r = fetch()
-        }
-        val p = r.getOrNull()
-        if (p != null) {
-            profile.value = p
-            profileSynced.value = true
-            profileError.value = null
-            prefs.edit().putString("profile", json.encodeToString(p)).apply()
-            if (p.banned) { toast("This account has been banned."); logout() }
-        } else {
-            profileSynced.value = !online.value
-            // Keep the app usable: use the cached profile, or build one from the login data
-            if (profile.value == null) profile.value = fallbackProfile(user)
-            val why = r.exceptionOrNull()?.message
-            if (!online.value) return
-            profileError.value = why?.take(160)
-            val denied = why?.contains("permission denied", ignoreCase = true) == true
-            toast(
-                if (denied) "Supabase permission missing. Run supabase/fix_permissions.sql in the SQL Editor, then tap Refresh."
-                else "Couldn't load your profile from the server. Run supabase/full_setup.sql, then tap Refresh."
-            )
-        }
+        val me = BotApi.me() ?: return
+        val p = Profile(
+            id = me.id, discordName = me.name, avatarUrl = me.avatar.ifBlank { null },
+            premiumUntil = if (me.premiumUntil > 0) java.time.Instant.ofEpochSecond(me.premiumUntil).toString() else null,
+        )
+        profile.value = p
+        profileSynced.value = true
+        profileError.value = null
+        prefs.edit().putString("profile", json.encodeToString(p)).apply()
     }
 
     private suspend fun loadConfig() {
@@ -765,7 +738,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Discord bot link ----------
     /** Play / Shuffle of a Discord playlist: tries the first few songs until one has a licensed copy. */
     fun playDiscordList(tracks: List<Track>, shuffle: Boolean) =
-        launchDiscord((if (shuffle) tracks.shuffled() else tracks).filter { it.isDiscordTrack }.take(6))
+        launchDiscord((if (shuffle) tracks.shuffled() else tracks).filter { it.isDiscordTrack }.take(50))
 
     /**
      * Songs of the Discord bot come from YouTube / SoundCloud / Spotify, which the app does not stream.
@@ -774,6 +747,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun launchDiscord(order: List<Track>) {
         discordJob?.cancel()
         if (order.isEmpty()) return
+        val videos = order.filter { it.id.startsWith("discord_yt_") }
+            .map { YtVideo(it.id.removePrefix("discord_yt_"), it.title, it.artist, it.image) }
+        if (videos.isNotEmpty()) { controller?.pause(); ytOpen.value = videos; return }
         discordJob = viewModelScope.launch {
             for ((n, t) in order.withIndex()) {
                 if (n == 0) toast("Finding a licensed copy of \"${t.title}\"...")
@@ -946,21 +922,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Playlists ----------
     suspend fun loadPlaylists() {
-        val uid = currentUserId() ?: return
         playlistsLoading.value = true
-        runCatching {
-            Supa.client.from("playlists").select { filter { eq("owner_id", uid) } }.decodeList<Playlist>()
-        }.onSuccess { myPlaylists.value = it; prefs.edit().putString("my_playlists", json.encodeToString(it)).apply() }
-            .onFailure { if (online.value) toast("Couldn't load your playlists: ${it.message?.take(100)}") }
+        val mine = BotApi.myPlaylists()
+        if (mine != null) myPlaylists.value = mine
+        else if (online.value) toast("Couldn't load your playlists. Please log in again if this continues.")
         playlistsLoading.value = false
     }
 
     suspend fun loadPublic() {
-        runCatching {
-            Supa.client.from("playlists").select { filter { eq("is_public", true) }; limit(50) }.decodeList<Playlist>()
-        }.onSuccess { publicPlaylists.value = it.sortedByDescending { p -> p.official } }
-            .onFailure { if (online.value) toast("Couldn't load public playlists: ${it.message?.take(100)}") }
-        viewModelScope.launch { loadDiscordPlaylists() }
+        publicPlaylists.value = emptyList()
+        loadDiscordPlaylists(force = true)
     }
 
     private suspend fun loadDiscordPlaylists(force: Boolean = false) {
@@ -1026,6 +997,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun createPlaylist(name: String, wantPublic: Boolean, cover: String = "", bg: String = ""): Boolean {
+        if (BotApi.token.isNotBlank()) { toast("For now, create playlists on the website."); return false }
         val uid = currentUserId() ?: run { toast("Please log in again."); return false }
         val owner = profile.value?.discordName ?: ""
         val makePublic = wantPublic && isPremium
@@ -1037,7 +1009,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var r = insert()
         if (r.isFailure) {
             // Most common cause: the profile row doesn't exist yet. Create it and try once more.
-            ensureProfileRow()
             r = insert()
         }
         r.onSuccess { toast("Playlist created"); loadPlaylists(); loadPublic() }

@@ -104,6 +104,8 @@ fun AppRoot(vm: AppViewModel) {
     val profile by vm.profile.collectAsState()
     val cfg by vm.config.collectAsState()
     val mode by vm.theme.collectAsState()
+    val videos by vm.ytOpen.collectAsState()
+    if (videos.isNotEmpty()) YouTubePlayerDialog(videos, 0) { vm.ytOpen.value = emptyList() }
     val dark = when (mode) { 1, 3 -> true; 2 -> false; else -> isSystemInDarkTheme() }
     val scheme = when {
         !dark -> lightColorScheme(

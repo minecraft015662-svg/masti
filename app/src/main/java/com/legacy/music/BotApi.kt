@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -23,6 +24,7 @@ data class BotSong(
     val art: String = "",
     val dur: Int = 0,
     val src: String = "",
+    val yt: String = "",
 )
 
 @Serializable
@@ -63,6 +65,32 @@ object BotApi {
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
+    /** Login token given by the web panel. */
+    @Volatile var token = ""
+
+    @Serializable data class Me(val id: String, val name: String = "", val avatar: String = "", @kotlinx.serialization.SerialName("premium_until") val premiumUntil: Long = 0)
+    @Serializable private data class TokenResp(val token: String)
+
+    suspend fun exchange(code: String, verifier: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = kotlinx.serialization.json.buildJsonObject {
+                put("code", kotlinx.serialization.json.JsonPrimitive(code))
+                put("verifier", kotlinx.serialization.json.JsonPrimitive(verifier))
+            }.toString()
+            val req = Request.Builder().url(BotConfig.BASE_URL.trimEnd('/') + "/api/app/token")
+                .header("User-Agent", "NovaMusicApp/1.0 (Android)")
+                .post(body.toRequestBody()).build()
+            http.newCall(req).execute().use { r -> if (r.isSuccessful) json.decodeFromString(TokenResp.serializer(), r.body!!.string()).token else null }
+        }.getOrNull()
+    }
+
+    suspend fun me(): Me? = get("/api/app/me")?.let { runCatching { json.decodeFromString(Me.serializer(), it) }.getOrNull() }
+
+    suspend fun myPlaylists(): List<Playlist>? {
+        val body = get("/api/app/my") ?: return null
+        return runCatching { json.decodeFromString(BotPlaylistsResp.serializer(), body) }.getOrNull()?.playlists?.map { it.toPlaylist() }
+    }
+
     /** The bot blocks requests whose User-Agent looks like a scraper (okhttp, curl...), so we send our own. */
     private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
         if (!BotConfig.enabled) return@withContext null
@@ -70,6 +98,7 @@ object BotApi {
             val builder = Request.Builder()
                 .url(BotConfig.BASE_URL.trimEnd('/') + path)
                 .header("User-Agent", "NovaMusicApp/1.0 (Android)")
+            if (token.isNotBlank()) builder.header("Authorization", "Bearer $token")
             if (BotConfig.API_KEY.isNotBlank()) builder.header("X-Nova-Key", BotConfig.API_KEY)
             http.newCall(builder.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
         }.getOrNull()
@@ -85,7 +114,7 @@ object BotApi {
     )
 
     private fun BotSong.toTrack() = Track(
-        id = "discord_" + Integer.toHexString((title.lowercase() + "|" + artist.lowercase()).hashCode()),
+        id = if (yt.isNotBlank()) "discord_yt_$yt" else "discord_" + Integer.toHexString((title.lowercase() + "|" + artist.lowercase()).hashCode()),
         title = title.ifBlank { "Unknown" },
         artist = artist,
         image = art,

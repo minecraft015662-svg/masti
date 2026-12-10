@@ -12,7 +12,7 @@ package com.legacy.music
  * Set BASE_URL to "" to switch the whole Discord link off.
  */
 object BotConfig {
-    const val BASE_URL = "http://play.zenithhost.online:19132"
+    const val BASE_URL = WebpanelConfig.URL
     const val API_KEY = ""
 
     val enabled: Boolean get() = BASE_URL.isNotBlank()
