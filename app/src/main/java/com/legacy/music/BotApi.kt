@@ -136,7 +136,7 @@ object BotApi {
         id = if (yt.isNotBlank()) "discord_yt_$yt" else "discord_" + Integer.toHexString((title.lowercase() + "|" + artist.lowercase()).hashCode()),
         title = title.ifBlank { "Unknown" },
         artist = artist,
-        image = art,
+        image = art.ifBlank { if (yt.isNotBlank()) "https://i.ytimg.com/vi/$yt/mqdefault.jpg" else "" },
         duration = dur,
         providerId = SOURCE_ID,
         attribution = src,

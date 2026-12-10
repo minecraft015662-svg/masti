@@ -65,7 +65,7 @@ private fun page(id: String, origin: String) = """
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>var p;function onYouTubeIframeAPIReady(){p=new YT.Player('p',{videoId:'$id',width:'100%',height:'100%',
 playerVars:{autoplay:1,playsinline:1,origin:'$origin'},
-events:{onStateChange:function(e){if(e.data===0)Nova.ended()}}})}</script></body></html>
+events:{onReady:function(e){e.target.playVideo()},onError:function(e){Nova.failed(e.data)},onStateChange:function(e){if(e.data===0)Nova.ended()}}})}</script></body></html>
 """
 
 /** Visible official player. It pauses when the app leaves the screen, as YouTube requires. */
@@ -75,6 +75,7 @@ fun YouTubePlayerDialog(videos: List<YtVideo>, start: Int, onClose: () -> Unit) 
     var index by remember { mutableIntStateOf(start) }
     val video = videos.getOrNull(index) ?: return
     var web by remember { mutableStateOf<WebView?>(null) }
+    var error by remember(video.id) { mutableStateOf("") }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -105,6 +106,7 @@ fun YouTubePlayerDialog(videos: List<YtVideo>, start: Int, onClose: () -> Unit) 
                         }
                         addJavascriptInterface(object {
                             @JavascriptInterface fun ended() { post { if (index < videos.lastIndex) index++ } }
+                            @JavascriptInterface fun failed(code: Int) { post { error = "YouTube could not play this video (error $code)." } }
                         }, "Nova")
                         web = this
                     }
@@ -119,6 +121,7 @@ fun YouTubePlayerDialog(videos: List<YtVideo>, start: Int, onClose: () -> Unit) 
                 },
             )
             Text(video.title, color = Color.White, modifier = Modifier.padding(16.dp))
+            if (error.isNotBlank()) Text(error, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ index-- }, enabled = index > 0) { Text("Previous") }
                 TextButton(onClose) { Text("Close") }

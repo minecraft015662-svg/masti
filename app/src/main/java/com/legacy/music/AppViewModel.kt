@@ -749,13 +749,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (order.isEmpty()) return
         discordJob = viewModelScope.launch {
             val first = order.first()
-            // one tapped song: play it in the app's own player when a licensed copy exists
-            if (order.size == 1) {
-                toast("Loading \"${first.title}\"...")
-                val match = findLicensedCopy(first)
-                if (!isActive) return@launch
-                if (match != null) { discordJob = null; play(listOf(match), 0); return@launch }
-            }
             var list = order.filter { it.id.startsWith("discord_yt_") }
                 .map { YtVideo(it.id.removePrefix("discord_yt_"), it.title, it.artist, it.image) }
             if (list.isEmpty()) list = runCatching { YouTubeApi.search("${first.title} ${first.artist}") }.getOrDefault(emptyList()).take(1)
