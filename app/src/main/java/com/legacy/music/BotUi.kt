@@ -61,8 +61,6 @@ fun BotTrackRow(t: Track, modifier: Modifier = Modifier, onPlay: () -> Unit) {
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SourcePill("Discord")
-                Spacer(Modifier.width(6.dp))
                 Text(t.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

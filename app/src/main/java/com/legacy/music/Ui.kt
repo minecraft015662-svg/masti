@@ -677,7 +677,7 @@ fun PlaylistCard(p: Playlist, width: Int = 104, onClick: () -> Unit) {
         Text(
             when {
                 p.official -> "Official playlist"
-                p.isDiscord -> "Discord · by ${p.ownerName}"
+                p.isDiscord -> "by ${p.ownerName}"
                 else -> "by ${p.ownerName}"
             },
             color = if (p.official) GoldTick else Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,

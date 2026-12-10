@@ -594,7 +594,7 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
                     color = Muted, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
             if (botTracks.isNotEmpty()) {
-                item { SectionHeader("From the Discord bot", "${botTracks.size}", {}, link = false) }
+                item { SectionHeader("Songs from NOVA", "${botTracks.size}", {}, link = false) }
                 itemsIndexed(botTracks) { i, t -> BotTrackRow(t, Modifier.entrance(i)) { vm.play(botTracks, i) } }
             }
             if (exactMatches.isNotEmpty()) {
@@ -702,7 +702,7 @@ fun PlaylistsHubScreen(vm: AppViewModel, open: (Overlay) -> Unit) {
             itemsIndexed(communityPlaylists) { i, playlist -> Box(Modifier.entrance(i)) { PlaylistCard(playlist, width = 136) { open(Overlay.Pl(playlist)) } } }
         }
         if (discordLists.isNotEmpty()) {
-            item { SectionHeader("Discord playlists", "${discordLists.size}", {}, link = false) }
+            item { SectionHeader("Playlists", "${discordLists.size}", {}, link = false) }
             itemsIndexed(discordLists) { i, playlist -> Box(Modifier.entrance(i)) { PlaylistCard(playlist, width = 136) { open(Overlay.Pl(playlist)) } } }
         }
         item { MadeBy() }

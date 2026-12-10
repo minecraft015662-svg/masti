@@ -34,6 +34,7 @@ data class BotPlaylistCard(
     val by: String = "",
     val count: Int = 0,
     val cover: String = "",
+    val banner: String = "",
     val plays: Int = 0,
     val desc: String = "",
 )
@@ -104,13 +105,16 @@ object BotApi {
         }.getOrNull()
     }
 
+    private fun full(u: String) = if (u.startsWith("/")) BotConfig.BASE_URL.trimEnd('/') + u else u
+
     private fun BotPlaylistCard.toPlaylist() = Playlist(
         id = DISCORD_ID_PREFIX + code,
         ownerId = DISCORD_OWNER,
-        ownerName = by.ifBlank { "Discord user" },
+        ownerName = by.ifBlank { "NOVA user" },
         name = name.ifBlank { "Playlist" },
         isPublic = true,
-        coverUrl = cover,
+        coverUrl = full(cover),
+        bgUrl = full(banner),
     )
 
     private fun BotSong.toTrack() = Track(
@@ -120,8 +124,8 @@ object BotApi {
         image = art,
         duration = dur,
         providerId = SOURCE_ID,
-        attribution = "Discord bot" + if (src.isNotBlank()) " · $src" else "",
-        licenseNotice = "Listed from the Discord bot. The app plays a licensed copy when one exists.",
+        attribution = src,
+        licenseNotice = "Plays in the YouTube player.",
         playbackStatus = TrackPlaybackStatus.METADATA_ONLY.name,
         audioUrl = "",
         downloadUrl = "",

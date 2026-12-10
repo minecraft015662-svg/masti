@@ -750,6 +750,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val videos = order.filter { it.id.startsWith("discord_yt_") }
             .map { YtVideo(it.id.removePrefix("discord_yt_"), it.title, it.artist, it.image) }
         if (videos.isNotEmpty()) { controller?.pause(); ytOpen.value = videos; return }
+        // No video id from the panel (Spotify / SoundCloud song): look the song up on YouTube
+        discordJob = viewModelScope.launch {
+            val t = order.first()
+            val found = runCatching { YouTubeApi.search("${t.title} ${t.artist}") }
+            val list = found.getOrDefault(emptyList())
+            if (list.isNotEmpty()) { controller?.pause(); ytOpen.value = list.take(1) }
+            else toast(found.exceptionOrNull()?.message ?: "This song was not found on YouTube.")
+        }
+        return
         discordJob = viewModelScope.launch {
             for ((n, t) in order.withIndex()) {
                 if (n == 0) toast("Finding a licensed copy of \"${t.title}\"...")

@@ -90,6 +90,8 @@ fun YouTubePlayerDialog(videos: List<YtVideo>, start: Int, onClose: () -> Unit) 
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                 factory = { context ->
                     WebView(context).apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(-1, -1)
+                        webChromeClient = android.webkit.WebChromeClient()
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.mediaPlaybackRequiresUserGesture = false
@@ -120,6 +122,8 @@ fun YouTubePlayerDialog(videos: List<YtVideo>, start: Int, onClose: () -> Unit) 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ index-- }, enabled = index > 0) { Text("Previous") }
                 TextButton(onClose) { Text("Close") }
+                val app = androidx.compose.ui.platform.LocalContext.current
+                TextButton({ runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=" + video.id))) } }) { Text("YouTube") }
                 TextButton({ index++ }, enabled = index < videos.lastIndex) { Text("Next") }
             }
         }
