@@ -595,7 +595,10 @@ fun SearchScreen(vm: AppViewModel, open: (Overlay) -> Unit, goTab: (Int) -> Unit
             }
             if (botTracks.isNotEmpty()) {
                 item { SectionHeader("Songs from NOVA", "${botTracks.size}", {}, link = false) }
-                itemsIndexed(botTracks) { i, t -> BotTrackRow(t, Modifier.entrance(i)) { vm.play(botTracks, i) } }
+                itemsIndexed(botTracks) { i, t -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    BotTrackRow(t, Modifier.weight(1f).entrance(i)) { vm.play(botTracks, i) }
+                    IconButton({ vm.addTarget.value = t }) { Icon(Icons.Default.Add, "Add to playlist") }
+                } }
             }
             if (exactMatches.isNotEmpty()) {
                 item { SectionHeader("Exact Match", "${exactMatches.size}", {}, link = false) }
@@ -815,7 +818,8 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
     val me by vm.profile.collectAsState()
     val version by vm.playlistVersion.collectAsState()
     var p by remember(start.id) { mutableStateOf(start) }
-    val mine = p.ownerId == me?.id
+    val ownPanel by vm.myPlaylists.collectAsState()
+    val mine = p.ownerId == me?.id || ownPanel.any { it.id == p.id }
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var edit by remember { mutableStateOf(false) }
@@ -831,18 +835,12 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
     val pageColor = MaterialTheme.colorScheme.background
 
     LazyColumn(Modifier.fillMaxSize()) {
+        if (hasBg) item {
+            AsyncImage(model = p.bgUrl, contentDescription = null, contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth())
+        }
         item {
             Box(Modifier.fillMaxWidth().clipToBounds()) {
-                // Banner photo that fades into the page background
-                if (hasBg) {
-                    AsyncImage(model = p.bgUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().kenBurns())
-                    Box(
-                        Modifier.matchParentSize().background(
-                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = .15f), Color.Black.copy(alpha = .4f), pageColor)),
-                        ),
-                    )
-                }
-                CompositionLocalProvider(LocalContentColor provides (if (hasBg) Color.White else LocalContentColor.current)) {
+                CompositionLocalProvider(LocalContentColor provides LocalContentColor.current) {
                     Column(Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
@@ -882,7 +880,7 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
                             PillButton("Shuffle", Icons.Default.Shuffle, enabled = tracks.isNotEmpty()) {
                                 if (p.isDiscord) vm.playDiscordList(tracks, true) else vm.shufflePlay(tracks)
                             }
-                            if (mine) PillButton("Edit", Icons.Default.Edit) { edit = true }
+                            if (mine && !p.isDiscord) PillButton("Edit", Icons.Default.Edit) { edit = true }
                         }
                         Row(Modifier.padding(16.dp, 8.dp, 16.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PillButton("Share", Icons.Default.Share) {
@@ -902,14 +900,18 @@ fun PlaylistScreen(vm: AppViewModel, start: Playlist, onBack: () -> Unit) {
             loading && tracks.isEmpty() -> items(4) { SkeletonRow() }
             tracks.isEmpty() -> item {
                 Text(
-                    if (mine) "This playlist is empty. Open the ⋮ menu on any song and choose \"Add to playlist\"."
+                    if (mine) "This playlist is empty. Search a song and tap + to add it."
                     else "This playlist has no songs yet.",
                     color = Muted, modifier = Modifier.padding(16.dp),
                 )
             }
             else -> itemsIndexed(tracks) { i, t ->
                 if (p.isDiscord) {
-                    BotTrackRow(t, Modifier.entrance(i)) { vm.play(tracks, i) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BotTrackRow(t, Modifier.weight(1f).entrance(i)) { vm.play(tracks, i) }
+                        if (mine) IconButton({ vm.removeAt(p, i) }) { Icon(Icons.Default.Close, "Remove") }
+                        else IconButton({ vm.addTarget.value = t }) { Icon(Icons.Default.Add, "Add to playlist") }
+                    }
                 } else {
                     TrackRow(
                         vm, t, Modifier.entrance(i),

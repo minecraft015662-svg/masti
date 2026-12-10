@@ -747,26 +747,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun launchDiscord(order: List<Track>) {
         discordJob?.cancel()
         if (order.isEmpty()) return
-        val videos = order.filter { it.id.startsWith("discord_yt_") }
-            .map { YtVideo(it.id.removePrefix("discord_yt_"), it.title, it.artist, it.image) }
-        if (videos.isNotEmpty()) { controller?.pause(); ytOpen.value = videos; return }
-        // No video id from the panel (Spotify / SoundCloud song): look the song up on YouTube
         discordJob = viewModelScope.launch {
-            val t = order.first()
-            val found = runCatching { YouTubeApi.search("${t.title} ${t.artist}") }
-            val list = found.getOrDefault(emptyList())
-            if (list.isNotEmpty()) { controller?.pause(); ytOpen.value = list.take(1) }
-            else toast(found.exceptionOrNull()?.message ?: "This song was not found on YouTube.")
-        }
-        return
-        discordJob = viewModelScope.launch {
-            for ((n, t) in order.withIndex()) {
-                if (n == 0) toast("Finding a licensed copy of \"${t.title}\"...")
-                val match = findLicensedCopy(t)
+            val first = order.first()
+            // one tapped song: play it in the app's own player when a licensed copy exists
+            if (order.size == 1) {
+                toast("Loading \"${first.title}\"...")
+                val match = findLicensedCopy(first)
                 if (!isActive) return@launch
                 if (match != null) { discordJob = null; play(listOf(match), 0); return@launch }
             }
-            toast("No licensed stream of ${if (order.size > 1) "these songs" else "this song"} was found in Nova's sources.")
+            var list = order.filter { it.id.startsWith("discord_yt_") }
+                .map { YtVideo(it.id.removePrefix("discord_yt_"), it.title, it.artist, it.image) }
+            if (list.isEmpty()) list = runCatching { YouTubeApi.search("${first.title} ${first.artist}") }.getOrDefault(emptyList()).take(1)
+            if (list.isNotEmpty()) { controller?.pause(); ytOpen.value = list }
+            else toast("This song could not be played.")
         }
     }
 
@@ -1006,7 +1000,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun createPlaylist(name: String, wantPublic: Boolean, cover: String = "", bg: String = ""): Boolean {
-        if (BotApi.token.isNotBlank()) { toast("For now, create playlists on the website."); return false }
+        if (BotApi.token.isNotBlank()) { 
+            val err = BotApi.edit("create", "name" to name, "public" to wantPublic)
+            toast(err ?: "Playlist created"); if (err == null) loadPlaylists(); return err == null }
         val uid = currentUserId() ?: run { toast("Please log in again."); return false }
         val owner = profile.value?.discordName ?: ""
         val makePublic = wantPublic && isPremium
@@ -1032,13 +1028,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { toast(it.message?.take(120) ?: "Something went wrong.") }
     }
 
+    /** Song waiting for the user to pick a playlist. */
+    val addTarget = kotlinx.coroutines.flow.MutableStateFlow<Track?>(null)
+
+    private fun panelEdit(act: String, done: String, vararg fields: Pair<String, Any>) = viewModelScope.launch {
+        val err = BotApi.edit(act, *fields)
+        toast(err ?: done)
+        if (err == null) { loadPlaylists(); playlistVersion.update { it + 1 } }
+    }
+
+    fun removeAt(pl: Playlist, index: Int) = panelEdit("remove", "Removed from playlist", "code" to pl.id.substringAfter(':'), "index" to index)
+
     fun deletePlaylist(pl: Playlist) = viewModelScope.launch {
+        if (pl.isDiscord) { panelEdit("delete", "Playlist deleted", "code" to pl.id.substringAfter(':')); return@launch }
         runCatching { Supa.client.from("playlists").delete { filter { eq("id", pl.id) } } }
             .onSuccess { toast("Playlist deleted"); loadPlaylists(); loadPublic() }
             .onFailure { toast(it.message?.take(120) ?: "Couldn't delete the playlist.") }
     }
 
     fun addToPlaylist(pl: Playlist, t: Track) = viewModelScope.launch {
+        if (pl.isDiscord) {
+            var uri = if (t.isDiscordTrack) t.downloadUrl else ""
+            if (uri.isBlank()) {
+                val id = if (t.id.startsWith("discord_yt_")) t.id.removePrefix("discord_yt_")
+                    else runCatching { YouTubeApi.search("${t.title} ${t.artist}").firstOrNull()?.id }.getOrNull()
+                if (id == null) { toast("Could not find a link for this song."); return@launch }
+                uri = "https://www.youtube.com/watch?v=$id"
+            }
+            panelEdit("add", "Added to ${pl.name}", "code" to pl.id.substringAfter(':'), "uri" to uri,
+                "title" to t.title, "author" to t.artist, "art" to t.image, "duration" to t.duration)
+            return@launch
+        }
         runCatching {
             Supa.client.from("playlist_tracks").insert(
                 PlaylistTrack(pl.id, t.id, t.title, t.artist, t.image, t.audioUrl, t.downloadUrl, t.downloadAllowed)

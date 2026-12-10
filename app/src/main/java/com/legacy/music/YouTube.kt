@@ -122,8 +122,6 @@ fun YouTubePlayerDialog(videos: List<YtVideo>, start: Int, onClose: () -> Unit) 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ index-- }, enabled = index > 0) { Text("Previous") }
                 TextButton(onClose) { Text("Close") }
-                val app = androidx.compose.ui.platform.LocalContext.current
-                TextButton({ runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=" + video.id))) } }) { Text("YouTube") }
                 TextButton({ index++ }, enabled = index < videos.lastIndex) { Text("Next") }
             }
         }

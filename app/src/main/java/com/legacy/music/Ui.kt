@@ -105,6 +105,23 @@ fun AppRoot(vm: AppViewModel) {
     val cfg by vm.config.collectAsState()
     val mode by vm.theme.collectAsState()
     val videos by vm.ytOpen.collectAsState()
+    val adding by vm.addTarget.collectAsState()
+    val ownLists by vm.myPlaylists.collectAsState()
+    adding?.let { song ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.addTarget.value = null },
+            confirmButton = { androidx.compose.material3.TextButton({ vm.addTarget.value = null }) { androidx.compose.material3.Text("Close") } },
+            title = { androidx.compose.material3.Text("Add to playlist") },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    if (ownLists.isEmpty()) androidx.compose.material3.Text("Create a playlist first.")
+                    ownLists.forEach { pl ->
+                        androidx.compose.material3.TextButton({ vm.addToPlaylist(pl, song); vm.addTarget.value = null }) { androidx.compose.material3.Text(pl.name) }
+                    }
+                }
+            },
+        )
+    }
     if (videos.isNotEmpty()) YouTubePlayerDialog(videos, 0) { vm.ytOpen.value = emptyList() }
     val dark = when (mode) { 1, 3 -> true; 2 -> false; else -> isSystemInDarkTheme() }
     val scheme = when {

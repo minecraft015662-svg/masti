@@ -25,6 +25,7 @@ data class BotSong(
     val dur: Int = 0,
     val src: String = "",
     val yt: String = "",
+    val uri: String = "",
 )
 
 @Serializable
@@ -85,6 +86,20 @@ object BotApi {
         }.getOrNull()
     }
 
+    /** Returns null on success, otherwise the message to show. */
+    suspend fun edit(act: String, vararg fields: Pair<String, Any>): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = org.json.JSONObject().apply { fields.forEach { put(it.first, it.second) } }.toString()
+            val req = Request.Builder().url(BotConfig.BASE_URL.trimEnd('/') + "/api/app/edit/" + act)
+                .header("User-Agent", "NovaMusicApp/1.0 (Android)").header("Authorization", "Bearer $token")
+                .post(body.toRequestBody()).build()
+            http.newCall(req).execute().use { r ->
+                if (r.isSuccessful) null
+                else runCatching { org.json.JSONObject(r.body!!.string()).getString("error") }.getOrDefault("Server error ${r.code}")
+            }
+        }.getOrElse { "Could not reach the server." }
+    }
+
     suspend fun me(): Me? = get("/api/app/me")?.let { runCatching { json.decodeFromString(Me.serializer(), it) }.getOrNull() }
 
     suspend fun myPlaylists(): List<Playlist>? {
@@ -128,7 +143,7 @@ object BotApi {
         licenseNotice = "Plays in the YouTube player.",
         playbackStatus = TrackPlaybackStatus.METADATA_ONLY.name,
         audioUrl = "",
-        downloadUrl = "",
+        downloadUrl = uri,
     )
 
     suspend fun playlists(): List<Playlist> {
